@@ -149,8 +149,54 @@ def _band_text(band: list[dict]) -> str:
     return " ".join(w["text"] for w in sorted(band, key=lambda w: w["x0"]))
 
 
+def _identify_header_columns(header_words: list[dict]) -> list[dict] | None:
+    """Xác định các cột header từ các từ header.
+    
+    Gộp các từ header kề nhau (khoảng cách < 15px) thành tên cột duy nhất.
+    Trả về: [{"text": "Product Name", "x0": <x0 của từ đầu>, "x1": <x1 của từ cuối>}, ...]
+    """
+    if not header_words:
+        return None
+    sorted_words = sorted(header_words, key=lambda w: w["x0"])
+    merged: list[dict] = []
+    current = dict(sorted_words[0])
+    for w in sorted_words[1:]:
+        if w["x0"] - current["x1"] < 15:
+            current["text"] = current["text"] + " " + w["text"]
+            current["x1"] = w["x1"]
+        else:
+            merged.append(current)
+            current = dict(w)
+    if current is not None:
+        merged.append(current)
+    return merged
+
+
+def _compute_column_boundaries(merged_headers: list[dict]) -> list[tuple[float, float]]:
+    """Tính ranh giới cột từ x0 của các merged header.
+    
+    Ranh giới giữa cột i và cột i+1 là midpoint(x0[i], x0[i+1]).
+    Cột đầu mở rộng từ -inf, cột cuối mở rộng tới +inf.
+    """
+    n = len(merged_headers)
+    if n == 0:
+        return []
+    boundaries: list[tuple[float, float]] = []
+    for i in range(n):
+        if i == 0:
+            left = float("-inf")
+        else:
+            left = (merged_headers[i - 1]["x0"] + merged_headers[i]["x0"]) / 2.0
+        if i + 1 < n:
+            right = (merged_headers[i]["x0"] + merged_headers[i + 1]["x0"]) / 2.0
+        else:
+            right = float("inf")
+        boundaries.append((left, right))
+    return boundaries
+
+
 def _find_tiktok_header_band(words: list[dict]) -> list[dict] | None:
-    """Tim y-band chua header TikTok Shop: Product Name, SKU, Qty (co the co Seller SKU)."""
+    """Tìm y-band chứa header TikTok Shop: Product Name, SKU, Qty (có thể có Seller SKU)."""
     bands = _group_by_yband(words, y_tolerance=4.0)
     for band in bands:
         band_norm = _strip_diacritics(_band_text(band).lower())
@@ -178,59 +224,32 @@ def _find_stop_marker_y(
 def _split_columns_by_x(
     header_words: list[dict], data_words: list[dict]
 ) -> list[dict]:
-    """Chia cột theo tọa độ X của header, gán từng word vào đúng cột.
-
-    - Tính ranh giới cột từ x0/x1 của các từ header (sắp xếp theo x0).
-    - Gộp các từ header kề nhau thành tên cột duy nhất (ví dụ: "Product Name",
-      "Seller SKU").
-    - Gán từng từ dữ liệu vào cột chứa x0 (hoặc x_center).
-    - Nối các mảnh trong cùng 1 cột theo (top, x0) thành chuỗi liền mạch.
-    - KHÔNG trộn chữ sang cột khác.
+    """Chia cột theo tọa độ X thực tế của header (dùng midpoint làm ranh giới).
+    
+    Quy trình:
+      1. Gộp các từ header kề nhau thành tên cột duy nhất (Product Name, SKU, Seller SKU, Qty).
+      2. Tính ranh giới cột từ midpoint(x0[i], x0[i+1]). Cột "Qty" mở rộng tới +inf.
+      3. Gán từng word dữ liệu vào cột chứa word["x0"].
+      4. Sắp xếp bucket theo (top, x0), nối thành chuỗi liền mạch trong từng ô.
+      5. KHÔNG trộn chữ sang cột khác.
     """
     if not header_words:
         return []
 
-    # Sắp xếp header theo x0
-    header_sorted = sorted(header_words, key=lambda w: w["x0"])
-
-    # Gộp các từ header kề nhau (khoảng cách nhỏ giữa x1 của từ trước và x0
-    # của từ sau) thành tên cột duy nhất
-    merged_headers: list[dict] = []
-    current: dict | None = None
-    for w in header_sorted:
-        if current is None:
-            current = dict(w)
-        else:
-            # Nếu khoảng cách giữa x1 của từ hiện tại và x0 của từ mới < 15,
-            # gộp vào cùng một cột header
-            if w["x0"] - current["x1"] < 15:
-                current["text"] = current["text"] + " " + w["text"]
-                current["x1"] = w["x1"]
-            else:
-                merged_headers.append(current)
-                current = dict(w)
-    if current is not None:
-        merged_headers.append(current)
+    merged_headers = _identify_header_columns(header_words)
+    if not merged_headers:
+        return []
 
     headers = [w["text"] for w in merged_headers]
-    col_edges: list[tuple[float, float]] = []
-    for ci, w in enumerate(merged_headers):
-        c0 = w["x0"]
-        if ci + 1 < len(merged_headers):
-            c1 = merged_headers[ci + 1]["x0"]
-        else:
-            c1 = float("inf")
-        col_edges.append((c0, c1))
+    col_edges = _compute_column_boundaries(merged_headers)
     n_cols = len(col_edges)
 
-    # Gộp words dữ liệu theo dòng (top) trước, rồi gán vào cột
     # Sắp xếp data words theo (top, x0)
     data_sorted = sorted(data_words, key=lambda w: (round(w["top"], 1), w["x0"]))
 
     rows: dict[float, list[str]] = {}  # top -> [col_values...]
     for w in data_sorted:
         wx0 = w["x0"]
-        # Tìm cột chứa x0 của từ
         col_idx = -1
         for ci, (c0, c1) in enumerate(col_edges):
             if c0 <= wx0 < c1 or (ci == n_cols - 1 and wx0 >= c0):
@@ -265,11 +284,10 @@ def _extract_tiktok_by_x_coords(
 
     Quy trình:
       1. Tìm y-band header chứa "Product Name", "SKU", "Seller SKU", "Qty".
-      2. Giới hạn vùng đọc từ dưới header tới mốc dừng ("Qty Total:" hoặc "Order ID:").
-      3. Tính ranh giới cột từ x0/x1 của header, gán từng word vào đúng cột.
-      4. Nối mảnh trong cột theo (top, x0), KHÔNG trộn chữ sang cột khác.
-      5. Nếu extract_tables() trên ROI trả về bảng hợp lệ, dùng làm đối chiếu;
-         nếu lệch cột, ưu tiên kết quả chia theo tọa độ X.
+      2. Xác định y_top = bottom của header band, y_bottom = top của "Qty Total:" / "Order ID:".
+      3. Chỉ lấy words nằm trong [y_top, y_bottom] để gán cột (ROI cố định).
+      4. Tính ranh giới cột từ midpoint(x0 của header), gán từng word vào đúng cột.
+      5. Nối mảnh trong cột theo (top, x0), KHÔNG trộn chữ sang cột khác.
     """
     words = _words_of_page(page)
     if not words:
@@ -282,50 +300,44 @@ def _extract_tiktok_by_x_coords(
     header_bottom = max(w["bottom"] for w in header_band)
     stop_y = _find_stop_marker_y(words, header_bottom)
 
-    # Lấy words dữ liệu trong ROI (dưới header, trên stop marker)
+    # Lấy words dữ liệu trong ROI: [header_bottom, stop_y)
     data_words = [
         w for w in words
         if w["bottom"] > header_bottom and (stop_y is None or w["top"] < stop_y)
     ]
 
-    # Cách chính: chia cột theo tọa độ X của header
+    if not data_words:
+        return None
+
+    # Chia cột theo tọa độ X thực tế của header
     rows = _split_columns_by_x(header_band, data_words)
-    headers = [w["text"] for w in sorted(header_band, key=lambda w: w["x0"])]
+    if not rows:
+        return None
 
-    # Cách đối chiếu: extract_tables() trên toàn trang nếu có
-    extracted_rows: list[dict] = []
-    try:
-        tables = page.extract_tables() or []
-    except Exception:
-        tables = []
-    for table in tables:
-        if not table or len(table) < 2:
-            continue
-        raw_headers = table[0]
-        table_headers = [
-            _norm_cell(str(h)) if h is not None else ""
-            for h in raw_headers
-        ]
-        if not _looks_like_tiktok_header(table_headers):
-            continue
-        table_rows = _clean_table_rows(table[1:], table_headers)
-        # Chỉ coi là đối chiếu nếu số cột khớp và có dữ liệu
-        if len(table_headers) == len(headers) and len(table_rows) > 0:
-            extracted_rows = table_rows
-            break
+    # Headers từ merged header words
+    merged_headers = _identify_header_columns(header_band)
+    headers = [w["text"] for w in merged_headers] if merged_headers else []
 
-    # Nếu extract_tables có dữ liệu hợp lệ nhưng cột số khác header X, ưu tiên X-coords
-    final_rows = rows if rows else extracted_rows
-    final_headers = headers
+    # Chuẩn hóa rows theo headers
+    normalized_rows: list[dict] = []
+    for row in rows:
+        row_dict: dict = {}
+        for ci, h in enumerate(headers):
+            row_dict[h] = row.get(h, "") if ci < len(headers) else ""
+        if any(v.strip() for v in row_dict.values()):
+            normalized_rows.append(row_dict)
+
+    if not normalized_rows:
+        return None
 
     raw_section = _band_text(header_band) + "\n" + "\n".join(
-        " | ".join(row.get(h, "") for h in final_headers) for row in final_rows
+        " | ".join(row.get(h, "") for h in headers) for row in normalized_rows
     )
     return DetectedProductTable(
         source="tiktok_shop",
         page=page_idx,
-        headers=final_headers,
-        rows=final_rows,
+        headers=headers,
+        rows=normalized_rows,
         raw_section=raw_section,
     )
 

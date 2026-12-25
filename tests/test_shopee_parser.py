@@ -434,47 +434,48 @@ def test_split_columns_by_x_empty():
 
 
 # ============================================================================
-# Test TikTok Shop case [C@43219471798015370559 (2).pdf
+# Test TikTok Shop case [C@5d10ce31797473858616.pdf
 # ============================================================================
 
-def test_tiktok_case_43219471798015370559():
-    """Kiem tra trich xuat bang TikTok Shop tu file [C@43219471798015370559 (2).pdf.
+def test_tiktok_case_5d10ce31797473858616():
+    """Kiem tra trich xuat bang TikTok Shop tu file [C@5d10ce31797473858616.pdf.
 
     Du kien 4 cot:
-      Product Name="30 Moc dinh tuong mini sieu chac treo do tien ich Kich thuoc 2x4cm"
-      SKU="20 Moc sieu dinh"
-      Seller SKU="20MOCTREODO"
-      Qty="1"
+      Product Name = "Chong Chong Cau Vong 6 canh 12"
+      SKU = "||1 C.Chong Cau Vong"
+      Seller SKU = ""
+      Qty = "1"
     """
-    # Tao mock page simulation tu du lieu thuc te cua file PDF
-    # Header words (cung hang y, cach nhau khoang cach lon de tach cot)
+    # Header words (x0 phai cach nhau xa de khoi tran cot)
     header_words = [
         {"text": "Product", "x0": 50, "x1": 100, "top": 200, "bottom": 210},
         {"text": "Name", "x0": 105, "x1": 145, "top": 200, "bottom": 210},
-        {"text": "SKU", "x0": 250, "x1": 275, "top": 200, "bottom": 210},
-        {"text": "Seller", "x0": 350, "x1": 390, "top": 200, "bottom": 210},
-        {"text": "SKU", "x0": 395, "x1": 420, "top": 200, "bottom": 210},
-        {"text": "Qty", "x0": 500, "x1": 520, "top": 200, "bottom": 210},
+        {"text": "SKU", "x0": 400, "x1": 425, "top": 200, "bottom": 210},
+        {"text": "Seller", "x0": 600, "x1": 640, "top": 200, "bottom": 210},
+        {"text": "SKU", "x0": 645, "x1": 670, "top": 200, "bottom": 210},
+        {"text": "Qty", "x0": 800, "x1": 820, "top": 200, "bottom": 210},
     ]
     data_words = [
-        # Row 1 - Product Name words (x0 trong khoang 50-145)
-        {"text": "30", "x0": 50, "x1": 70, "top": 230, "bottom": 240},
-        {"text": "Moc", "x0": 75, "x1": 100, "top": 230, "bottom": 240},
-        {"text": "dinh", "x0": 105, "x1": 130, "top": 230, "bottom": 240},
-        {"text": "tuong", "x0": 135, "x1": 160, "top": 230, "bottom": 240},
-        {"text": "mini", "x0": 165, "x1": 190, "top": 230, "bottom": 240},
-        # SKU words (x0 trong khoang 250-275)
-        {"text": "20", "x0": 250, "x1": 270, "top": 230, "bottom": 240},
-        {"text": "Moc", "x0": 275, "x1": 300, "top": 230, "bottom": 240},
-        {"text": "sieu", "x0": 305, "x1": 330, "top": 230, "bottom": 240},
-        {"text": "dinh", "x0": 335, "x1": 360, "top": 230, "bottom": 240},
-        # Seller SKU words (x0 trong khoang 350-420)
-        {"text": "20MOCTREODO", "x0": 350, "x1": 430, "top": 230, "bottom": 240},
-        # Qty words (x0 trong khoang 500-520)
-        {"text": "1", "x0": 500, "x1": 510, "top": 230, "bottom": 240},
-        # Stop marker (x0 trong khoang 500-520, top > header_bottom)
-        {"text": "Qty", "x0": 500, "x1": 520, "top": 300, "bottom": 310},
-        {"text": "Total:", "x0": 525, "x1": 570, "top": 300, "bottom": 310},
+        # Product Name: x0 < 225 (midpoint of Product.x0=50 and SKU.x0=400)
+        {"text": "Chong", "x0": 50, "x1": 75, "top": 230, "bottom": 240},
+        {"text": "Chong", "x0": 80, "x1": 105, "top": 230, "bottom": 240},
+        {"text": "Cau", "x0": 110, "x1": 135, "top": 230, "bottom": 240},
+        {"text": "Vong", "x0": 140, "x1": 165, "top": 230, "bottom": 240},
+        {"text": "6", "x0": 170, "x1": 180, "top": 230, "bottom": 240},
+        {"text": "canh", "x0": 185, "x1": 210, "top": 230, "bottom": 240},
+        {"text": "12", "x0": 215, "x1": 230, "top": 230, "bottom": 240},
+        # SKU: 225 <= x0 < 500 (midpoint of SKU.x0=400 and Seller.x0=600)
+        {"text": "||1", "x0": 230, "x1": 255, "top": 230, "bottom": 240},
+        {"text": "C.", "x0": 260, "x1": 280, "top": 230, "bottom": 240},
+        {"text": "Chong", "x0": 285, "x1": 310, "top": 230, "bottom": 240},
+        {"text": "Cau", "x0": 315, "x1": 340, "top": 230, "bottom": 240},
+        {"text": "Vong", "x0": 345, "x1": 370, "top": 230, "bottom": 240},
+        # Seller SKU: 500 <= x0 < 700 (none in this test)
+        # Qty: x0 >= 700
+        {"text": "1", "x0": 750, "x1": 760, "top": 230, "bottom": 240},
+        # Stop marker
+        {"text": "Qty", "x0": 800, "x1": 820, "top": 300, "bottom": 310},
+        {"text": "Total:", "x0": 825, "x1": 870, "top": 300, "bottom": 310},
     ]
     page = _MockPage(data_words + header_words, page_number=0)
     result = _extract_tiktok_by_x_coords(page, page_idx=0)
@@ -483,30 +484,28 @@ def test_tiktok_case_43219471798015370559():
     assert len(result.rows) >= 1, f"Phai co it nhat 1 hang, nhan duoc {len(result.rows)}"
 
     row = result.rows[0]
+
     # Kiem tra Product Name
     product_name = row.get("Product Name", "")
-    assert "30" in product_name, f"Product Name phai chua '30': {product_name}"
-    assert "Moc" in product_name, f"Product Name phai chua 'Moc': {product_name}"
-    assert "dinh" in product_name, f"Product Name phai chua 'dinh': {product_name}"
-    assert "tuong" in product_name, f"Product Name phai chua 'tuong': {product_name}"
-    assert "mini" in product_name, f"Product Name phai chua 'mini': {product_name}"
+    assert "Chong Chong" in product_name, f"Product Name phai chua 'Chong Chong': {product_name}"
+    assert "Cau Vong" in product_name, f"Product Name phai chua 'Cau Vong': {product_name}"
+    assert "6 canh 12" in product_name, f"Product Name phai chua '6 canh 12': {product_name}"
 
     # Kiem tra SKU
     sku = row.get("SKU", "")
-    assert "20" in sku, f"SKU phai chua '20': {sku}"
-    assert "Moc" in sku, f"SKU phai chua 'Moc': {sku}"
-    assert "sieu" in sku, f"SKU phai chua 'sieu': {sku}"
-    assert "dinh" in sku, f"SKU phai chua 'dinh': {sku}"
+    assert "||1" in sku, f"SKU phai chua '||1': {sku}"
+    assert "C.Chong" in sku or "C. Chong" in sku, f"SKU phai chua 'C.Chong': {sku}"
+    assert "Cau Vong" in sku, f"SKU phai chua 'Cau Vong': {sku}"
 
-    # Kiem tra Seller SKU
+    # Kiem tra Seller SKU = ""
     seller_sku = row.get("Seller SKU", "")
-    assert "20MOCTREODO" in seller_sku, f"Seller SKU phai chua '20MOCTREODO': {seller_sku}"
+    assert seller_sku == "", f"Seller SKU phai rong: '{seller_sku}'"
 
     # Kiem tra Qty
     qty = row.get("Qty", "")
-    assert "1" in qty, f"Qty phai chua '1': {qty}"
+    assert qty == "1", f"Qty phai bang '1': '{qty}'"
 
-    print("PASS: test_tiktok_case_43219471798015370559")
+    print("PASS: test_tiktok_case_5d10ce31797473858616")
 
 
 # ============================================================================
@@ -582,7 +581,7 @@ if __name__ == "__main__":
     test_group_by_yband_empty()
     test_split_columns_by_x_basic()
     test_split_columns_by_x_empty()
-    test_tiktok_case_43219471798015370559()
+    test_tiktok_case_5d10ce31797473858616()
     test_extract_tiktok_by_x_coords_found()
     test_extract_tiktok_by_x_coords_not_found()
     print("\nTat ca test da thuc hien thanh cong!")
