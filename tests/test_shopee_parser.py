@@ -476,58 +476,63 @@ def test_detect_tiktok_by_words_real_pdf():
 
 
 def test_format_tiktok_shop_message_single():
-    """Kiem tra format 1 san pham TikTok Shop: nhan 'san pham 1 :', SKU : va Q'ty :."""
+    """Kiem tra format 1 san pham: ngay DD/MM/YYYY, 'Sản Phẩm 1 :', thu nghich SKU/Q'ty."""
     rows = [
         {"sku": "||15CC Ngang 4C- 1SAO", "qty": "1", "product_name": "Day 15 Chong Chong"}
     ]
     out = format_tiktok_shop_message(rows, order_date="2026-12-25")
     lines = out.split("\n")
-    assert lines[0] == "ng\u00e0y : 2026-12-25", f"Dong ngay sai: {lines[0]!r}"
-    assert lines[1] == "s\u1ea3n ph\u1ea9m 1 :", f"Dong 2 sai: {lines[1]!r}"
-    assert lines[2] == "SKU : ||15CC Ngang 4C- 1SAO", f"Dong 3 sai: {lines[2]!r}"
-    assert lines[3] == "Q'ty : 1", f"Dong 4 sai: {lines[3]!r}"
+    assert lines[0] == "Ng\u00e0y : 25/12/2026", f"Dong ngay sai: {lines[0]!r}"
+    assert lines[1] == "", f"Dong 2 phai trong: {lines[1]!r}"
+    assert lines[2] == "S\u1ea3n Ph\u1ea9m 1 :", f"Dong 3 sai: {lines[2]!r}"
+    assert lines[3] == "        SKU : ||15CC Ngang 4C- 1SAO", f"Dong 4 sai: {lines[3]!r}"
+    assert lines[4] == "        Q'ty : 1", f"Dong 5 sai: {lines[4]!r}"
     assert "SKU :" in out, f"Thieu nhan SKU : {out!r}"
     assert "Q'ty :" in out, f"Thieu nhan Q'ty : {out!r}"
     print("PASS: test_format_tiktok_shop_message_single")
 
 
 def test_format_tiktok_shop_message_multiple():
-    """Kiem tra format nhieu san pham: 'san pham 1 :', 'san pham 2 :', nhan."""
+    """Kiem tra format nhieu san pham: 'Sản Phẩm 1 :', 'Sản Phẩm 2 :', ngay, trong."""
     rows = [
         {"sku": "SKU-001", "qty": "2"},
         {"sku": "||15CC Ngang 4C- 1SAO", "qty": "1"},
         {"sku": "SKU-003", "qty": "5"},
     ]
-    out = format_tiktok_shop_message(rows)
+    out = format_tiktok_shop_message(rows, order_date="2026-10-02")
     lines = out.split("\n")
-    assert lines[0] == "ng\u00e0y : ", f"Dong ngay sai: {lines[0]!r}"
-    assert lines[1] == "s\u1ea3n ph\u1ea9m 1 :", f"Dong 2 sai: {lines[1]!r}"
-    assert lines[2] == "SKU : SKU-001", f"Dong 3 sai: {lines[2]!r}"
-    assert lines[3] == "Q'ty : 2", f"Dong 4 sai: {lines[3]!r}"
-    assert lines[4] == "s\u1ea3n ph\u1ea9m 2 :", f"Dong 5 sai: {lines[4]!r}"
-    assert lines[5] == "SKU : ||15CC Ngang 4C- 1SAO", f"Dong 6 sai: {lines[5]!r}"
-    assert lines[6] == "Q'ty : 1", f"Dong 7 sai: {lines[6]!r}"
-    assert lines[7] == "s\u1ea3n ph\u1ea9m 3 :", f"Dong 8 sai: {lines[7]!r}"
-    # Thu tu danh sach dung: san pham 1, 2, 3
-    assert lines[1] == "s\u1ea3n ph\u1ea9m 1 :"
-    assert lines[4] == "s\u1ea3n ph\u1ea9m 2 :"
-    assert lines[7] == "s\u1ea3n ph\u1ea9m 3 :"
+    assert lines[0] == "Ng\u00e0y : 02/10/2026", f"Dong ngay sai: {lines[0]!r}"
+    assert lines[1] == "", f"Dong 2 phai trong: {lines[1]!r}"
+    assert lines[2] == "S\u1ea3n Ph\u1ea9m 1 :", f"Dong 3 sai: {lines[2]!r}"
+    assert lines[3] == "        SKU : SKU-001", f"Dong 4 sai: {lines[3]!r}"
+    assert lines[4] == "        Q'ty : 2", f"Dong 5 sai: {lines[4]!r}"
+    assert lines[5] == "S\u1ea3n Ph\u1ea9m 2 :", f"Dong 6 sai: {lines[5]!r}"
+    assert lines[6] == "        SKU : ||15CC Ngang 4C- 1SAO", f"Dong 7 sai: {lines[6]!r}"
+    assert lines[7] == "        Q'ty : 1", f"Dong 8 sai: {lines[7]!r}"
+    assert lines[8] == "S\u1ea3n Ph\u1ea9m 3 :", f"Dong 9 sai: {lines[8]!r}"
+    # Thu tu dung: San Pham 1, 2, 3 (khong bi ghi de)
+    assert lines[2] == "S\u1ea3n Ph\u1ea9m 1 :"
+    assert lines[5] == "S\u1ea3n Ph\u1ea9m 2 :"
+    assert lines[8] == "S\u1ea3n Ph\u1ea9m 3 :"
+    # 2 SKU phai khac nhau
+    assert lines[6] != lines[3], "2 SKU phai khac nhau"
     print("PASS: test_format_tiktok_shop_message_multiple")
 
 
 def test_format_tiktok_shop_message_empty_sku_and_qty():
-    """Kiem tra SKU rong hien trong, Q'ty rong fallback '0'."""
+    """Kiem tra SKU rong hien trong, Q'ty rong fallback '0', ngay chuyen doi."""
     rows = [
         {"sku": "", "qty": ""},
         {"sku": "  ", "qty": None},
     ]
     out = format_tiktok_shop_message(rows, order_date="2026-12-25")
     lines = out.split("\n")
-    assert lines[0] == "ng\u00e0y : 2026-12-25", f"Dong ngay sai: {lines[0]!r}"
-    assert lines[2] == "SKU : ", f"SKU rong phai trong: {lines[2]!r}"
-    assert lines[3] == "Q'ty : 0", f"Q'ty rong phai fallback 0: {lines[3]!r}"
-    assert lines[5] == "SKU : ", f"SKU khoang trang phai trong: {lines[5]!r}"
-    assert lines[6] == "Q'ty : 0", f"Q'ty None phai fallback 0: {lines[6]!r}"
+    assert lines[0] == "Ng\u00e0y : 25/12/2026", f"Dong ngay sai: {lines[0]!r}"
+    assert lines[1] == "", f"Dong 2 phai trong: {lines[1]!r}"
+    assert lines[3] == "        SKU : ", f"SKU rong phai trong: {lines[3]!r}"
+    assert lines[4] == "        Q'ty : 0", f"Q'ty rong phai fallback 0: {lines[4]!r}"
+    assert lines[6] == "        SKU : ", f"SKU khoang trang phai trong: {lines[6]!r}"
+    assert lines[7] == "        Q'ty : 0", f"Q'ty None phai fallback 0: {lines[7]!r}"
     print("PASS: test_format_tiktok_shop_message_empty_sku_and_qty")
 
 
@@ -536,6 +541,28 @@ def test_format_tiktok_shop_message_empty_rows():
     assert format_tiktok_shop_message([]) == ""
     assert format_tiktok_shop_message(None) == ""
     print("PASS: test_format_tiktok_shop_message_empty_rows")
+
+
+def test_format_tiktok_shop_message_no_date():
+    """Kiem tra khong co ngay thi trong sau dau ':' va van co dong trong."""
+    rows = [{"sku": "SKU-1", "qty": "1"}]
+    out = format_tiktok_shop_message(rows, order_date="")
+    lines = out.split("\n")
+    assert lines[0] == "Ng\u00e0y : ", f"Dong ngay rong sai: {lines[0]!r}"
+    assert lines[1] == "", f"Dong 2 phai trong: {lines[1]!r}"
+    assert lines[2] == "S\u1ea3n Ph\u1ea9m 1 :", f"Dong 3 sai: {lines[2]!r}"
+    print("PASS: test_format_tiktok_shop_message_no_date")
+
+
+def test_convert_date_to_ddmmyyyy():
+    """Kiem tra chuyen doi ngay YYYY-MM-DD sang DD/MM/YYYY."""
+    from bot.shopee_parser import _convert_date_to_ddmmyyyy
+    assert _convert_date_to_ddmmyyyy("2026-12-25") == "25/12/2026"
+    assert _convert_date_to_ddmmyyyy("2026-10-02") == "02/10/2026"
+    assert _convert_date_to_ddmmyyyy("25/12/2026") == "25/12/2026"  # da dung dinh dang
+    assert _convert_date_to_ddmmyyyy("") == ""
+    assert _convert_date_to_ddmmyyyy(None) == ""
+    print("PASS: test_convert_date_to_ddmmyyyy")
 
 
 def test_extract_order_date_ymd():
@@ -757,17 +784,22 @@ def test_detect_product_table_multi_page_formatter():
     result = detect_product_table(PDF_MULTI_PAGE, page_idx=0)
     assert result.source == "tiktok_shop"
     assert len(result.rows) == 2, f"Phai co 2 hang, nhan {len(result.rows)}"
-    out = format_tiktok_shop_message(result.rows)
+    # Trich xuat ngay dat hang tu PDF va chuyen doi sang DD/MM/YYYY
+    from bot import pdf_utils
+    text = pdf_utils.extract_text(PDF_MULTI_PAGE)
+    order_date = extract_order_date(text)
+    out = format_tiktok_shop_message(result.rows, order_date=order_date)
     lines = out.split("\n")
-    assert lines[0] == "ng\u00e0y : ", f"Dong 1 phai la 'ngay : ': {lines[0]!r}"
-    assert lines[1] == "s\u1ea3n ph\u1ea9m 1 :", f"Dong 2 sai: {lines[1]!r}"
-    assert lines[2].startswith("SKU : ||"), f"Dong 3 phai bat dau 'SKU : ||': {lines[2]!r}"
-    assert lines[3] == "Q'ty : 1", f"Dong 4 sai: {lines[3]!r}"
-    assert lines[4] == "s\u1ea3n ph\u1ea9m 2 :", f"Dong 5 sai: {lines[4]!r}"
-    assert lines[5].startswith("SKU : ||"), f"Dong 6 phai bat dau 'SKU : ||': {lines[5]!r}"
-    assert lines[6] == "Q'ty : 1", f"Dong 7 sai: {lines[6]!r}"
-    # 2 SKU phai khac nhau
-    assert lines[2] != lines[5], "2 SKU phai khac nhau"
+    assert lines[0] == "Ng\u00e0y : 25/12/2026", f"Dong 1 sai: {lines[0]!r}"
+    assert lines[1] == "", f"Dong 2 phai trong: {lines[1]!r}"
+    assert lines[2] == "S\u1ea3n Ph\u1ea9m 1 :", f"Dong 3 sai: {lines[2]!r}"
+    assert lines[3].startswith("        SKU : ||"), f"Dong 4 sai: {lines[3]!r}"
+    assert lines[4] == "        Q'ty : 1", f"Dong 5 sai: {lines[4]!r}"
+    assert lines[5] == "S\u1ea3n Ph\u1ea9m 2 :", f"Dong 6 sai: {lines[5]!r}"
+    assert lines[6].startswith("        SKU : ||"), f"Dong 7 sai: {lines[6]!r}"
+    assert lines[7] == "        Q'ty : 1", f"Dong 8 sai: {lines[7]!r}"
+    # 2 SKU phai khac nhau (khong bi ghi de)
+    assert lines[3] != lines[6], "2 SKU phai khac nhau"
     print("PASS: test_detect_product_table_multi_page_formatter")
 
 
@@ -811,6 +843,8 @@ if __name__ == "__main__":
     test_format_tiktok_shop_message_multiple()
     test_format_tiktok_shop_message_empty_sku_and_qty()
     test_format_tiktok_shop_message_empty_rows()
+    test_format_tiktok_shop_message_no_date()
+    test_convert_date_to_ddmmyyyy()
     test_extract_order_id_from_words()
     test_extract_order_id_from_words_not_found()
     test_row_signature_same()

@@ -61,13 +61,14 @@ def split_text_for_telegram(text: str, max_chars: int = 4000) -> list[str]:
 def format_tiktok_shop_message(rows: list[dict], order_date: str = "") -> str:
     """Format danh sach rows bang TikTok Shop thanh tin nhan phan hoi.
 
-    Mau moi san pham:
-        ng\u00e0y : <ngay dat hang>  (neu co)
-        s\u1ea3n ph\u1ea9m 1 :
-        SKU : <sku>
-        Q'ty : <qty>
-        s\u1ea3n ph\u1ea9m 2 :
-        ...
+    Mau:
+        Ng\u00e0y : <ngay dat hang (DD/MM/YYYY)>
+
+        S\u1ea3n Ph\u1ea9m 1 :
+                SKU : <sku>
+                Q'ty : <qty>
+        S\u1ea3n Ph\u1ea9m 2 :
+                ...
 
     Chuan hoa khoang trang trong SKU va Q'ty, giu nguyen ky tu dac biet (||).
     Neu rows trong tra ve chuoi rong.
@@ -76,17 +77,33 @@ def format_tiktok_shop_message(rows: list[dict], order_date: str = "") -> str:
     if not rows:
         return ""
 
+    display_date = _convert_date_to_ddmmyyyy(order_date)
+
     lines: list[str] = []
-    lines.append("ng\u00e0y : %s" % order_date)
+    lines.append("Ng\u00e0y : %s" % display_date)
+    lines.append("")  # dong trang giua ngay va khoi san pham dau tien
     for idx, row in enumerate(rows, start=1):
         sku = normalize_pdf_text(row.get("sku", "") or "")
         qty = (row.get("qty") or "").strip()
         if not qty:
             qty = "0"
-        lines.append("s\u1ea3n ph\u1ea9m %d :" % idx)
-        lines.append("SKU : %s" % sku)
-        lines.append("Q'ty : %s" % qty)
+        lines.append("S\u1ea3n Ph\u1ea9m %d :" % idx)
+        lines.append("        SKU : %s" % sku)
+        lines.append("        Q'ty : %s" % qty)
     return "\n".join(lines)
+
+
+def _convert_date_to_ddmmyyyy(date_str: str) -> str:
+    """Chuyen dinh dang ngay tu YYYY-MM-DD sang DD/MM/YYYY.
+
+    Neu da la DD/MM/YYYY hoac khong khop thi tra lai nguyen van.
+    """
+    import re
+
+    m = re.match(r"^(\d{4})-(\d{2})-(\d{2})$", date_str or "")
+    if m:
+        return "%s/%s/%s" % (m.group(3), m.group(2), m.group(1))
+    return date_str or ""
 
 
 def extract_order_date(text: str) -> str:
