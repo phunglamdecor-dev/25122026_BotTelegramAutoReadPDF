@@ -627,6 +627,112 @@ def detect_tiktok_shop_tables(pdf_path: str) -> list[DetectedProductTable]:
     return results
 
 
+def _extract_order_id_from_words(words: list[dict]) -> str:
+    """Trích xuất Order ID từ danh sách words của 1 trang.
+
+    Tìm từ "Order" hoặc "ID:" rồi lấy từ liền sau chứa số.
+    """
+    order_id = ""
+    for i, w in enumerate(words):
+        t = (w.get("text") or "").strip()
+        if t.lower() in ("order", "order id", "id:"):
+            # Lấy từ kế tiếp có chứa chữ số
+            for j in range(i + 1, min(i + 4, len(words))):
+                nt = (words[j].get("text") or "").strip()
+                if nt and any(c.isdigit() for c in nt):
+                    order_id = nt.rstrip(",")
+                    break
+            if order_id:
+                break
+    return order_id
+
+
+def _row_signature(row: dict, order_id: str) -> tuple:
+    """Tạo khóa dedup: (order_id, sku_chuan_hoa, qty_chuan_hoa)."""
+    sku = re.sub(r"\s+", " ", (row.get("sku") or "")).strip()
+    qty = re.sub(r"\s+", " ", (row.get("qty") or "")).strip()
+    return (order_id, sku, qty)
+
+
+def merge_tiktok_tables(
+    results: list[DetectedProductTable],
+) -> DetectedProductTable:
+    """Nối rows từ nhiều trang (DetectedProductTable) thành 1 bảng.
+
+    - Giữ thứ tự trang tăng dần, trong mỗi trang giữ thứ tự hàng.
+    - Chỉ loại bỏ hàng trùng lặp hoàn toàn: cùng Order ID + cùng SKU +
+      cùng Qty (sau chuẩn hóa khoảng trắng).
+    - KHÔNG deduplicate theo Product Name hoặc tiền tố SKU.
+    """
+    merged_rows: list[dict] = []
+    seen: set[tuple] = set()
+    order_id = ""
+    all_headers: list[str] = []
+    source_pages: list[int] = []
+
+    # Sap xep theo trang de dam bao thu tu page 0, 1, 2...
+    ordered = sorted(results, key=lambda r: r.page)
+
+    for res in ordered:
+        if res.source != "tiktok_shop" or not res.rows:
+            continue
+        if not order_id:
+            order_id = getattr(res, "_order_id", "") or ""
+        all_headers = list(res.headers) or all_headers
+        source_pages.append(res.page)
+        for row in res.rows:
+            page_order_id = getattr(row, "_order_id", None) or order_id
+            sig = _row_signature(row, page_order_id)
+            if sig in seen:
+                continue
+            seen.add(sig)
+            merged_rows.append(row)
+
+    headers = all_headers or ["product_name", "sku", "seller_sku", "qty"]
+    raw_section = "\n".join(
+        [" | ".join(headers)]
+        + [" | ".join(row.get(h, "") for h in headers) for row in merged_rows]
+    )
+    combined = DetectedProductTable(
+        source="tiktok_shop",
+        page=source_pages[0] if source_pages else 0,
+        headers=headers,
+        rows=merged_rows,
+        raw_section=raw_section,
+    )
+    combined._order_id = order_id
+    return combined
+
+
+def detect_tiktok_shop_all_pages(pdf_path: str) -> DetectedProductTable | None:
+    """Phát hiện bảng TikTok Shop trên TẤT CẢ trang, sau đó gộprows.
+
+    Mỗi trang có header lap lai duoc tao ROI moi, khong bo qua trang 2.
+    Sau do gộp rows theo thuong trang va khử trùng lặp an toàn.
+    """
+    results = detect_tiktok_shop_tables(pdf_path)
+    if not results:
+        return None
+    # Gán order_id cho từng kết quả từ trang của nó
+    try:
+        import pdfplumber
+
+        with pdfplumber.open(pdf_path) as pdf:
+            for res in results:
+                if res.page < len(pdf.pages):
+                    page = pdf.pages[res.page]
+                    words = page.extract_words(
+                        keep_blank_chars=False, use_text_flow=False
+                    )
+                    res._order_id = _extract_order_id_from_words(words)
+    except Exception:
+        for res in results:
+            res._order_id = getattr(res, "_order_id", "") or ""
+
+    merged = merge_tiktok_tables(results)
+    return merged if merged.rows else None
+
+
 # ============================================================================
 # Shopee/SPX block detection (text-based)
 # ============================================================================
@@ -715,14 +821,17 @@ def detect_product_table(pdf_path: str, page_idx: int = 0) -> DetectedProductTab
       2. Shopee/SPX (khối 'Nội dung hàng' qua text)
       3. unknown (trả về rows rỗng để luồng cũ xử lý tiếp)
     """
-    # Thử TikTok Shop trước
+    # Thử TikTok Shop trên toàn bộ trang (hỗ trợ bảng lặp lại trên nhiều trang)
     tiktok_results = detect_tiktok_shop_tables(pdf_path)
-    for result in tiktok_results:
-        if result.page == page_idx:
+    if tiktok_results:
+        merged = detect_tiktok_shop_all_pages(pdf_path)
+        if merged is not None:
             logger.info(
-                "PHAT HIEN TIKTOK_SHOP trang %d: %d hang", page_idx, len(result.rows)
+                "PHAT HIEN TIKTOK_SHOP tat ca trang: %d hang (trang %s)",
+                len(merged.rows),
+                ", ".join(str(r.page) for r in tiktok_results),
             )
-            return result
+            return merged
 
     # Nếu không có bảng TikTok, thử Shopee/SPX qua extract_text
     try:
@@ -750,7 +859,16 @@ def detect_product_table(pdf_path: str, page_idx: int = 0) -> DetectedProductTab
 
 
 def detect_product_table_all_pages(pdf_path: str) -> list[DetectedProductTable]:
-    """Phát hiện trên toàn bộ trang PDF, trả về danh sách kết quả."""
+    """Phát hiện trên toàn bộ trang PDF, trả về danh sách kết quả.
+
+    Với TikTok Shop: gộp tất cả trang thành 1 kết quả (không trùng lặp).
+    Với các nguồn khác: trả về kết quả theo từng trang.
+    """
+    # TikTok Shop luôn xử lý toàn bộ trang và gộp rows
+    tiktok_result = detect_tiktok_shop_all_pages(pdf_path)
+    if tiktok_result is not None:
+        return [tiktok_result]
+
     results: list[DetectedProductTable] = []
     try:
         import pdfplumber

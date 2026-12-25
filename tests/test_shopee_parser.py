@@ -14,6 +14,10 @@ from bot.table_detector import (
     detect_shopee_spx_block,
     detect_product_table,
     detect_tiktok_shop_tables,
+    detect_tiktok_shop_all_pages,
+    merge_tiktok_tables,
+    _extract_order_id_from_words,
+    _row_signature,
     _norm_cell,
     _looks_like_tiktok_header,
     _clean_table_rows,
@@ -527,6 +531,199 @@ def test_format_tiktok_shop_message_empty_rows():
     print("PASS: test_format_tiktok_shop_message_empty_rows")
 
 
+# ============================================================================
+# Test multi-page merge & dedup (bang lap lai tren nhieu trang)
+# ============================================================================
+
+PDF_MULTI_PAGE = os.path.join(
+    os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+    '12-25_20-43-02_Shipping label+Packing slip.pdf',
+)
+
+
+def test_extract_order_id_from_words():
+    """Kiem tra trích xuất Order ID từ words của trang."""
+    words = [
+        {"text": "Order", "x0": 200, "x1": 220, "top": 100, "bottom": 110},
+        {"text": "ID:", "x0": 225, "x1": 240, "top": 100, "bottom": 110},
+        {"text": "588024792389813712", "x0": 245, "x1": 290, "top": 100, "bottom": 110},
+    ]
+    oid = _extract_order_id_from_words(words)
+    assert oid == "588024792389813712", f"Order ID sai: {oid!r}"
+    print("PASS: test_extract_order_id_from_words")
+
+
+def test_extract_order_id_from_words_not_found():
+    """Kiem tra tra ve chuoi rong neu khong co Order ID."""
+    words = [{"text": "Chao", "x0": 10, "x1": 30, "top": 100, "bottom": 110}]
+    oid = _extract_order_id_from_words(words)
+    assert oid == "", f"Phai tra ve chuoi rong: {oid!r}"
+    print("PASS: test_extract_order_id_from_words_not_found")
+
+
+def test_row_signature_same():
+    """Kiem tra _row_signature giong nhau neu cung Order ID + SKU + Qty."""
+    r1 = {"sku": "SKU-001", "qty": "1"}
+    r2 = {"sku": "SKU-001", "qty": "1"}
+    assert _row_signature(r1, "ORD-123") == _row_signature(r2, "ORD-123")
+    print("PASS: test_row_signature_same")
+
+
+def test_row_signature_diff_sku():
+    """Kiem tra _row_signature khac nhau neu SKU khac (khong gom theo tien to)."""
+    r1 = {"sku": "ABC-100", "qty": "1"}
+    r2 = {"sku": "ABC-200", "qty": "1"}
+    assert _row_signature(r1, "ORD-123") != _row_signature(r2, "ORD-123")
+    print("PASS: test_row_signature_diff_sku")
+
+
+def test_row_signature_diff_qty():
+    """Kiem tra _row_signature khac nhau neu Qty khac."""
+    r1 = {"sku": "SKU-001", "qty": "1"}
+    r2 = {"sku": "SKU-001", "qty": "2"}
+    assert _row_signature(r1, "ORD-123") != _row_signature(r2, "ORD-123")
+    print("PASS: test_row_signature_diff_qty")
+
+
+def test_merge_tiktok_tables_dedup_exact_duplicate():
+    """Kiem tra merge bo loc hang lap lai hoan toan (cung Order ID + SKU + Qty)."""
+    t1 = DetectedProductTable(
+        source="tiktok_shop", page=0,
+        headers=["product_name", "sku", "seller_sku", "qty"],
+        rows=[{"product_name": "SP A", "sku": "SKU-1", "seller_sku": "", "qty": "1"}],
+        raw_section="",
+    )
+    t1._order_id = "ORD-123"
+    t2 = DetectedProductTable(
+        source="tiktok_shop", page=1,
+        headers=["product_name", "sku", "seller_sku", "qty"],
+        rows=[{"product_name": "SP A", "sku": "SKU-1", "seller_sku": "", "qty": "1"}],
+        raw_section="",
+    )
+    t2._order_id = "ORD-123"
+    merged = merge_tiktok_tables([t1, t2])
+    assert len(merged.rows) == 1, f"Phai lo bo trung lap, con {len(merged.rows)} hang"
+    assert merged.rows[0]["sku"] == "SKU-1"
+    print("PASS: test_merge_tiktok_tables_dedup_exact_duplicate")
+
+
+def test_merge_tiktok_tables_keep_diff_sku():
+    """Kiem tra merge GIU nhung hang co SKU khac (khong dedup theo tien to SKU)."""
+    t1 = DetectedProductTable(
+        source="tiktok_shop", page=0,
+        headers=["product_name", "sku", "seller_sku", "qty"],
+        rows=[{"product_name": "SP A", "sku": "ABC-100", "seller_sku": "", "qty": "1"}],
+        raw_section="",
+    )
+    t1._order_id = "ORD-123"
+    t2 = DetectedProductTable(
+        source="tiktok_shop", page=1,
+        headers=["product_name", "sku", "seller_sku", "qty"],
+        rows=[{"product_name": "SP A", "sku": "ABC-200", "seller_sku": "", "qty": "1"}],
+        raw_section="",
+    )
+    t2._order_id = "ORD-123"
+    merged = merge_tiktok_tables([t1, t2])
+    assert len(merged.rows) == 2, f"Phai giu 2 hang (SKU khac), con {len(merged.rows)}"
+    assert merged.rows[0]["sku"] == "ABC-100"
+    assert merged.rows[1]["sku"] == "ABC-200"
+    print("PASS: test_merge_tiktok_tables_keep_diff_sku")
+
+
+def test_merge_tiktok_tables_keep_diff_qty():
+    """Kiem tra merge GIU nhung hang co Qty khac."""
+    t1 = DetectedProductTable(
+        source="tiktok_shop", page=0,
+        headers=["product_name", "sku", "seller_sku", "qty"],
+        rows=[{"product_name": "SP A", "sku": "SKU-1", "seller_sku": "", "qty": "1"}],
+        raw_section="",
+    )
+    t1._order_id = "ORD-123"
+    t2 = DetectedProductTable(
+        source="tiktok_shop", page=1,
+        headers=["product_name", "sku", "seller_sku", "qty"],
+        rows=[{"product_name": "SP A", "sku": "SKU-1", "seller_sku": "", "qty": "2"}],
+        raw_section="",
+    )
+    t2._order_id = "ORD-123"
+    merged = merge_tiktok_tables([t1, t2])
+    assert len(merged.rows) == 2, f"Phai giu 2 hang (Qty khac), con {len(merged.rows)}"
+    print("PASS: test_merge_tiktok_tables_keep_diff_qty")
+
+
+def test_merge_tiktok_tables_preserve_page_order():
+    """Kiem tra merge giu thu tu trang tang dan."""
+    t0 = DetectedProductTable(
+        source="tiktok_shop", page=0,
+        headers=["product_name", "sku", "seller_sku", "qty"],
+        rows=[{"product_name": "Trang 0", "sku": "SKU-0", "seller_sku": "", "qty": "1"}],
+        raw_section="",
+    )
+    t0._order_id = "ORD-123"
+    t1 = DetectedProductTable(
+        source="tiktok_shop", page=1,
+        headers=["product_name", "sku", "seller_sku", "qty"],
+        rows=[{"product_name": "Trang 1", "sku": "SKU-1", "seller_sku": "", "qty": "1"}],
+        raw_section="",
+    )
+    t1._order_id = "ORD-123"
+    merged = merge_tiktok_tables([t1, t0])  # dao ngang thu tu dau vao
+    assert len(merged.rows) == 2
+    assert merged.rows[0]["product_name"] == "Trang 0"
+    assert merged.rows[1]["product_name"] == "Trang 1"
+    print("PASS: test_merge_tiktok_tables_preserve_page_order")
+
+
+def test_detect_tiktok_shop_all_pages_multi_page_pdf():
+    """Kiem tra phat hien bang TikTok Shop tren phieu nhieu trang.
+
+    File: 12-25_20-43-02_Shipping label+Packing slip.pdf
+    Order ID: 588024792389813712
+    Trang 0: SKU ||Chong Chong 4Canh- 1SAO, 30 Cai + 10m Day, Qty 1
+    Trang 1: SKU ||Chong Chong 5Canh- 5SAO, 30 Cai + 10m Day, Qty 1
+    """
+    if not os.path.exists(PDF_MULTI_PAGE):
+        print("SKIP: khong tim thay file %s" % PDF_MULTI_PAGE)
+        return
+    result = detect_tiktok_shop_all_pages(PDF_MULTI_PAGE)
+    assert result is not None, "Phai phat hien TikTok Shop"
+    assert result.source == "tiktok_shop", f"Source sai: {result.source}"
+    assert len(result.rows) == 2, f"Phai co 2 hang (2 trang), nhan {len(result.rows)}"
+    # Hang dau (trang 0): SKU co 4Canh-1SAO
+    assert "4Canh" in result.rows[0]["sku"] or "4C" in result.rows[0]["sku"], \
+        f"Hang 0 phai co SKU 4Canh-1SAO: {result.rows[0]['sku']!r}"
+    assert result.rows[0]["qty"] == "1"
+    # Hang hai (trang 1): SKU co 5Canh-5SAO
+    assert "5Canh" in result.rows[1]["sku"] or "5C" in result.rows[1]["sku"], \
+        f"Hang 1 phai co SKU 5Canh-5SAO: {result.rows[1]['sku']!r}"
+    assert result.rows[1]["qty"] == "1"
+    # Khong bi dedup (SKU khac nhau)
+    assert result.rows[0]["sku"] != result.rows[1]["sku"], "2 hang phai co SKU khac nhau"
+    print("PASS: test_detect_tiktok_shop_all_pages_multi_page_pdf")
+
+
+def test_detect_product_table_multi_page_formatter():
+    """Kiem tra cuoi cua: detect_product_table + format_tiktok_shop_message
+    tren phieu nhieu trang, xuat dung mau tin nhan Telegram."""
+    if not os.path.exists(PDF_MULTI_PAGE):
+        print("SKIP: khong tim thay file %s" % PDF_MULTI_PAGE)
+        return
+    result = detect_product_table(PDF_MULTI_PAGE, page_idx=0)
+    assert result.source == "tiktok_shop"
+    assert len(result.rows) == 2, f"Phai co 2 hang, nhan {len(result.rows)}"
+    out = format_tiktok_shop_message(result.rows)
+    lines = out.split("\n")
+    assert lines[0] == "1.", f"Dong 1 phai la '1.': {lines[0]!r}"
+    assert lines[1].startswith("SKU : ||"), f"Dong 2 phai bat dau 'SKU : ||': {lines[1]!r}"
+    assert lines[2] == "Q'ty : 1", f"Dong 3 sai: {lines[2]!r}"
+    assert lines[3] == "2.", f"Dong 4 phai la '2.': {lines[3]!r}"
+    assert lines[4].startswith("SKU : ||"), f"Dong 5 phai bat dau 'SKU : ||': {lines[4]!r}"
+    assert lines[5] == "Q'ty : 1", f"Dong 6 sai: {lines[5]!r}"
+    # 2 SKU phai khac nhau
+    assert lines[1] != lines[4], "2 SKU phai khac nhau"
+    print("PASS: test_detect_product_table_multi_page_formatter")
+
+
 if __name__ == "__main__":
     test_normalize_pdf_text_basic()
     test_normalize_pdf_text_newlines_and_tabs()
@@ -567,4 +764,15 @@ if __name__ == "__main__":
     test_format_tiktok_shop_message_multiple()
     test_format_tiktok_shop_message_empty_sku_and_qty()
     test_format_tiktok_shop_message_empty_rows()
+    test_extract_order_id_from_words()
+    test_extract_order_id_from_words_not_found()
+    test_row_signature_same()
+    test_row_signature_diff_sku()
+    test_row_signature_diff_qty()
+    test_merge_tiktok_tables_dedup_exact_duplicate()
+    test_merge_tiktok_tables_keep_diff_sku()
+    test_merge_tiktok_tables_keep_diff_qty()
+    test_merge_tiktok_tables_preserve_page_order()
+    test_detect_tiktok_shop_all_pages_multi_page_pdf()
+    test_detect_product_table_multi_page_formatter()
     print("\nTat ca test da thuc hien thanh cong!")
