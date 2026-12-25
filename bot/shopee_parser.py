@@ -1,3 +1,4 @@
+import html
 import logging
 
 logger = logging.getLogger(__name__)
@@ -59,20 +60,21 @@ def split_text_for_telegram(text: str, max_chars: int = 4000) -> list[str]:
 
 
 def format_tiktok_shop_message(rows: list[dict], order_date: str = "") -> str:
-    """Format danh sach rows bang TikTok Shop thanh tin nhan phan hoi.
+    """Format danh sach rows bang TikTok Shop thanh tin nhan phan hoi (HTML).
 
     Mau:
-        Ng\u00e0y : <ngay dat hang (DD/MM/YYYY)>
+        <b>Ng\u00e0y : <ngay dat hang (DD/MM/YYYY)></b>
 
-        S\u1ea3n Ph\u1ea9m 1 :
-                SKU : <sku>
-                Q'ty : <qty>
-        S\u1ea3n Ph\u1ea9m 2 :
+        <b>S\u1ea3n Ph\u1ea9m 1 :</b>
+                SKU : <sku (da escape HTML)>
+                Q'ty : <qty (da escape HTML)>
+        <b>S\u1ea3n Ph\u1ea9m 2 :</b>
                 ...
 
     Chuan hoa khoang trang trong SKU va Q'ty, giu nguyen ky tu dac biet (||).
+    Escape HTML cho SKU va Q'ty de tranh loi Telegram 400 Bad Request.
     Neu rows trong tra ve chuoi rong.
-    Neu khong tim thay ngay dat hang thi trong sau dau ":".
+    Neu khong tim thay ngay dat hang thi trong sau dau ":" trong the <b>.
     """
     if not rows:
         return ""
@@ -80,14 +82,16 @@ def format_tiktok_shop_message(rows: list[dict], order_date: str = "") -> str:
     display_date = _convert_date_to_ddmmyyyy(order_date)
 
     lines: list[str] = []
-    lines.append("Ng\u00e0y : %s" % display_date)
+    lines.append("<b>Ng\u00e0y : %s</b>" % display_date)
     lines.append("")  # dong trang giua ngay va khoi san pham dau tien
     for idx, row in enumerate(rows, start=1):
-        sku = normalize_pdf_text(row.get("sku", "") or "")
-        qty = (row.get("qty") or "").strip()
+        sku = html.escape(
+            normalize_pdf_text(row.get("sku", "") or ""), quote=False
+        )
+        qty = html.escape((row.get("qty") or "").strip(), quote=False)
         if not qty:
             qty = "0"
-        lines.append("S\u1ea3n Ph\u1ea9m %d :" % idx)
+        lines.append("<b>S\u1ea3n Ph\u1ea9m %d :</b>" % idx)
         lines.append("        SKU : %s" % sku)
         lines.append("        Q'ty : %s" % qty)
     return "\n".join(lines)

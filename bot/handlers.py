@@ -146,10 +146,11 @@ async def handle_document(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
         # Uu tien dinh dang bang TikTok Shop neu co rows da tach cot;
         # neu rows trong giu nguyen co che phan hoi hien tai (raw text thô).
         if detection.source == "tiktok_shop" and detection.rows:
+            # Formatter da sap xep HTML (the <b>, escape SKU/Q'ty) va san sang
+            # gui voi parse_mode="HTML", khong duoc escape lai lan nua.
             body = shopee_parser.format_tiktok_shop_message(
                 detection.rows, order_date=order_date
             )
-            body = html.escape(body)
         else:
             body = html.escape(norm_text) if norm_text else "(không có nội dung)"
         caption = (
