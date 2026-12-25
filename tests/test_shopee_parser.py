@@ -8,7 +8,19 @@ from bot.shopee_parser import (
     normalize_pdf_text,
     split_text_for_telegram,
 )
+from bot.table_detector import (
+    detect_shopee_spx_block,
+    detect_product_table,
+    _norm_cell,
+    _looks_like_tiktok_header,
+    _clean_table_rows,
+    DetectedProductTable,
+)
 
+
+# ============================================================================
+# Test normalize_pdf_text (giữ nguyên từ phiên trước)
+# ============================================================================
 
 def test_normalize_pdf_text_basic():
     """Kiem tra normalize_pdf_text xoa khoang trang thua lien tiep."""
@@ -57,11 +69,9 @@ def test_normalize_pdf_text_preserves_vietnamese():
 
 
 def test_normalize_pdf_text_preserves_broken_diacritics():
-    """Kiem tra KHONG tu ý gom nhung chu bi tach dau (ke nguyen nguyen nguyen)."""
-    # Sau normalize toi thieu, khoang trang giua cac ky tu bi tach van duoc giu
+    """Kiem tra KHONG tu ý gom nhung chu bi tach dau."""
     result = normalize_pdf_text("T ổ ng s ả n ph ẩ m")
-    # Khoang trang giua cac ky tu bi tach van con lai (chi gom nhieu khoang trang thanh mot)
-    assert "T ổ ng" in result or "T ổ ng" in result, f"Khong giu nguyen: {result}"
+    assert "T ổ ng" in result, f"Khong giu nguyen: {result}"
     print("PASS: test_normalize_pdf_text_preserves_broken_diacritics")
 
 
@@ -71,6 +81,10 @@ def test_normalize_pdf_text_empty():
     assert normalize_pdf_text("   ") == ""
     print("PASS: test_normalize_pdf_text_empty")
 
+
+# ============================================================================
+# Test split_text_for_telegram (giữ nguyên từ phiên trước)
+# ============================================================================
 
 def test_split_text_for_telegram_short():
     """Kiem tra text ngan khong duoc chia."""
@@ -106,6 +120,148 @@ def test_split_text_for_telegram_empty():
     print("PASS: test_split_text_for_telegram_empty")
 
 
+# ============================================================================
+# Test _norm_cell (chuẩn hóa ô)
+# ============================================================================
+
+def test_norm_cell_collapses_newlines():
+    """Kiem tra _norm_cell gộp xuống dòng trong ô thành 1 khoảng trắng."""
+    result = _norm_cell("Dong 1\nDong 2\n   Dong 3  ")
+    assert result == "Dong 1 Dong 2 Dong 3", f"Ket qua: {repr(result)}"
+    print("PASS: test_norm_cell_collapses_newlines")
+
+
+def test_norm_cell_empty():
+    """Kiem tra _norm_cell voi ô rỗng."""
+    assert _norm_cell("") == ""
+    assert _norm_cell(None) == ""
+    assert _norm_cell("   ") == ""
+    print("PASS: test_norm_cell_empty")
+
+
+# ============================================================================
+# Test _looks_like_tiktok_header
+# ============================================================================
+
+def test_looks_like_tiktok_header_true():
+    """Kiem tra header TikTok Shop duoc nhan dang."""
+    headers = ["Product Name", "SKU", "Seller SKU", "Qty"]
+    assert _looks_like_tiktok_header(headers) is True
+    print("PASS: test_looks_like_tiktok_header_true")
+
+
+def test_looks_like_tiktok_header_false():
+    """Kiem tra header khong phai TikTok Shop tra ve False."""
+    assert _looks_like_tiktok_header(["Name", "Price", "Date"]) is False
+    assert _looks_like_tiktok_header([]) is False
+    print("PASS: test_looks_like_tiktok_header_false")
+
+
+# ============================================================================
+# Test _clean_table_rows
+# ============================================================================
+
+def test_clean_table_rows_basic():
+    """Kiem tra _clean_table_rows lam sach cac o, khong tro cột."""
+    headers = ["Product Name", "SKU", "Qty"]
+    raw_rows = [
+        ["Ao thun\ncotton", "SKU-001", "2"],
+        [None, "", None],  # dong trong -> bo qua
+        ["Quan jean\nskinny", "SKU-002", "1"],
+    ]
+    rows = _clean_table_rows(raw_rows, headers)
+    assert len(rows) == 2, f"Phai co 2 hang, nhan duoc {len(rows)}"
+    assert rows[0]["Product Name"] == "Ao thun cotton", f"Ket qua: {rows[0]['Product Name']}"
+    assert rows[0]["SKU"] == "SKU-001"
+    assert rows[0]["Qty"] == "2"
+    assert rows[1]["Product Name"] == "Quan jean skinny"
+    print("PASS: test_clean_table_rows_basic")
+
+
+# ============================================================================
+# Test detect_shopee_spx_block
+# ============================================================================
+
+SAMPLE_SHOPEE_TEXT = """
+Ma van don: 123456789012
+Nguoi gui: Nguyen Van A
+Dia chi: Duong ABC, Quan 1, TP Ho Chi Minh
+
+Noi dung hang (Tong SL san pham: 2)
+1. Dây Đuôi Chồn ... ||3 Dây Kim Tuyến 2m, SL: 2
+2. Kéo cắt giấy ||Kéo văn phòng 17cm, SL: 1
+
+Nguoi gui phai cam ket
+Tien thu nguoi nhan: 0 VND
+"""
+
+
+def test_detect_shopee_spx_block():
+    """Kiem tra phat hien khoi 'Noi dung hang' Shopee/SPX."""
+    result = detect_shopee_spx_block(SAMPLE_SHOPEE_TEXT, page_idx=0)
+    assert result is not None, "Phai phat hien Shopee/SPX"
+    assert result.source == "shopee_spx", f"Source sai: {result.source}"
+    assert result.page == 0
+    assert len(result.rows) == 2, f"Phai co 2 hang, nhan duoc {len(result.rows)}"
+    assert "Dây Đuôi Chồn" in result.rows[0]["raw_line"]
+    assert "Kéo cắt giấy" in result.rows[1]["raw_line"]
+    print("PASS: test_detect_shopee_spx_block")
+
+
+def test_detect_shopee_spx_returns_none_when_no_block():
+    """Kiem tra tra ve None neu khong co 'Noi dung hang'."""
+    text = "Chao mung ban den voi cua hang abc\nDay la file thuong"
+    result = detect_shopee_spx_block(text, page_idx=0)
+    assert result is None, f"Phai tra ve None, nhan duoc: {result}"
+    print("PASS: test_detect_shopee_spx_returns_none_when_no_block")
+
+
+# ============================================================================
+# Test detect_product_table (đa sàn)
+# ============================================================================
+
+def test_detect_product_table_unknown():
+    """Kiem tra tra ve source='unknown' neu khong phat hien gi."""
+    # Tao file PDF rỗng / không có nội dung sẽ trả về unknown
+    result = detect_product_table("/nonexistent/file.pdf", page_idx=0)
+    # extract_text sẽ lỗi -> text rỗng -> unknown
+    assert result.source == "unknown", f"Source phai la 'unknown', nhan duoc: {result.source}"
+    assert result.rows == []
+    print("PASS: test_detect_product_table_unknown")
+
+
+def test_detect_product_table_shopee_spx():
+    """Kiem tra detect_shopee_spx_block phat hien Shopee/SPX qua text."""
+    # Goi ham detect_shopee_spx_block thuan (truc tiep voi text)
+    result = detect_shopee_spx_block(SAMPLE_SHOPEE_TEXT, page_idx=0)
+    assert result is not None
+    assert result.source == "shopee_spx", f"Source phai la 'shopee_spx', nhan duoc: {result.source}"
+    assert len(result.rows) >= 1, f"Phai co it nhat 1 hang, nhan duoc {len(result.rows)}"
+    print("PASS: test_detect_product_table_shopee_spx")
+
+
+def test_debug_print_detected_table():
+    """Ham debug in ra source va rows de kiem tra truc tiep."""
+    result = DetectedProductTable(
+        source="tiktok_shop",
+        page=0,
+        headers=["Product Name", "SKU", "Seller SKU", "Qty"],
+        rows=[
+            {"Product Name": "Ao thun cotton", "SKU": "SKU-001", "Seller SKU": "", "Qty": "2"},
+            {"Product Name": "Quan jean skinny", "SKU": "SKU-002", "Seller SKU": "SSKU-002", "Qty": "1"},
+        ],
+        raw_section="Product Name | SKU | Seller SKU | Qty\nAo thun cotton | SKU-001 |  | 2\nQuan jean skinny | SKU-002 | SSKU-002 | 1",
+    )
+    print("DEBUG DETECTED TABLE:")
+    print(f"  source: {result.source}")
+    print(f"  page: {result.page}")
+    print(f"  headers: {result.headers}")
+    for i, row in enumerate(result.rows):
+        print(f"  row[{i}]: {row}")
+    print(f"  raw_section: {result.raw_section[:200]}...")
+    print("PASS: test_debug_print_detected_table")
+
+
 if __name__ == "__main__":
     test_normalize_pdf_text_basic()
     test_normalize_pdf_text_newlines_and_tabs()
@@ -119,4 +275,14 @@ if __name__ == "__main__":
     test_split_text_for_telegram_long()
     test_split_text_for_telegram_splits_at_newline()
     test_split_text_for_telegram_empty()
+    test_norm_cell_collapses_newlines()
+    test_norm_cell_empty()
+    test_looks_like_tiktok_header_true()
+    test_looks_like_tiktok_header_false()
+    test_clean_table_rows_basic()
+    test_detect_shopee_spx_block()
+    test_detect_shopee_spx_returns_none_when_no_block()
+    test_detect_product_table_unknown()
+    test_detect_product_table_shopee_spx()
+    test_debug_print_detected_table()
     print("\nTat ca test da thuc hien thanh cong!")
