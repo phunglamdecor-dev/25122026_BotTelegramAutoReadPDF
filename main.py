@@ -1,0 +1,62 @@
+import os
+
+from telegram import Update
+from telegram.ext import (
+    ApplicationBuilder,
+    MessageHandler,
+    ContextTypes,
+    filters,
+)
+
+from bot import config
+from bot.logger import logger, log_bot_start, log_bot_stop
+from bot.handlers import handle_document, error_handler
+
+
+def build_application():
+    config_errors = config.validate_config()
+    if config_errors:
+        for err in config_errors:
+            logger.error("Loi cau hinh: %s", err)
+        raise RuntimeError("Cau hinh khong hop le: " + "; ".join(config_errors))
+
+    os.makedirs(config.TEMP_DIR, exist_ok=True)
+
+    application = (
+        ApplicationBuilder()
+        .token(config.TELEGRAM_BOT_TOKEN)
+        .connect_timeout(config.REQUEST_TIMEOUT)
+        .read_timeout(config.REQUEST_TIMEOUT)
+        .write_timeout(config.REQUEST_TIMEOUT)
+        .pool_timeout(config.REQUEST_TIMEOUT)
+        .build()
+    )
+
+    # Chi xu ly tin nhuan chua document trong nhom/supergroup
+    application.add_handler(
+        MessageHandler(filters.Document.ALL & (filters.ChatType.GROUPS), handle_document)
+    )
+
+    # Error handler toan cuc
+    application.add_error_handler(error_handler)
+
+    return application
+
+
+def main() -> None:
+    application = build_application()
+    log_bot_start(
+        token=config.TELEGRAM_BOT_TOKEN,
+        poll_interval=config.POLL_INTERVAL,
+        request_timeout=config.REQUEST_TIMEOUT,
+    )
+    try:
+        application.run_polling(poll_interval=config.POLL_INTERVAL)
+    except KeyboardInterrupt:
+        logger.info("Nhan tin hieu dung tu nguoi dung (Ctrl+C)")
+    finally:
+        log_bot_stop()
+
+
+if __name__ == "__main__":
+    main()
