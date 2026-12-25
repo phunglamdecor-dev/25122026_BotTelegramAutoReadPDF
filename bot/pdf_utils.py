@@ -46,8 +46,39 @@ async def download_pdf(bot: Bot, file_id: str, temp_dir: str) -> str:
     return local_path
 
 
-def extract_text(pdf_path: str) -> str:
-    """Trích xuất văn bản từ file PDF. Trả về chuỗi rỗng nếu không có text layer (scan)."""
+def extract_text_with_pdfplumber(pdf_path: str) -> str:
+    """Trích xuất văn bản từ PDF bằng pdfplumber (layout=False).
+
+    Ưu tiên pdfplumber vì thường giữ được cấu trúc dòng/cột tốt hơn pypdf,
+    giảm nguy cơ dính chữ/tách dấu tiếng Việt trên phiếu gửi hàng Shopee/SPX.
+    """
+    try:
+        import pdfplumber
+    except ImportError as exc:
+        logger.error("Thiếu thư viện pdfplumber: %s", exc)
+        return ""
+
+    text_parts: list[str] = []
+    try:
+        with pdfplumber.open(pdf_path) as pdf:
+            for page in pdf.pages:
+                try:
+                    page_text = page.extract_text(layout=False) or ""
+                except Exception:
+                    page_text = ""
+                if page_text:
+                    text_parts.append(page_text)
+    except Exception as exc:
+        logger.error("Lỗi khi trích xuất text bằng pdfplumber từ %s: %s", pdf_path, exc)
+        return ""
+
+    full_text = "\n".join(text_parts).strip()
+    logger.info("pdfplumber trích xuất được %d ký tự từ %s", len(full_text), pdf_path)
+    return full_text
+
+
+def extract_text_with_pypdf(pdf_path: str) -> str:
+    """Trích xuất văn bản từ PDF bằng pypdf (fallback nếu pdfplumber lỗi)."""
     try:
         from pypdf import PdfReader
     except ImportError as exc:
@@ -65,12 +96,32 @@ def extract_text(pdf_path: str) -> str:
             if page_text:
                 text_parts.append(page_text)
     except Exception as exc:
-        logger.error("Lỗi khi trích xuất text từ PDF %s: %s", pdf_path, exc)
+        logger.error("Lỗi khi trích xuất text bằng pypdf từ %s: %s", pdf_path, exc)
         return ""
 
     full_text = "\n".join(text_parts).strip()
-    logger.info("Trích xuất được %d ký tự từ %s", len(full_text), pdf_path)
+    logger.info("pypdf trích xuất được %d ký tự từ %s", len(full_text), pdf_path)
     return full_text
+
+
+def extract_text(pdf_path: str) -> str:
+    """Trích xuất văn bản từ file PDF.
+
+    Ưu tiên pdfplumber; nếu lỗi hoặc không có kết quả, fallback về pypdf.
+    Trả về chuỗi rỗng nếu không có text layer (PDF scan).
+    """
+    # Thử pdfplumber trước
+    text = extract_text_with_pdfplumber(pdf_path)
+    if text:
+        return text
+
+    # Fallback về pypdf
+    logger.info("pdfplumber không có kết quả, fallback về pypdf cho %s", pdf_path)
+    text = extract_text_with_pypdf(pdf_path)
+    if text:
+        return text
+
+    return ""
 
 
 def cleanup_file(path: str) -> None:
@@ -81,27 +132,3 @@ def cleanup_file(path: str) -> None:
             logger.info("Đã xóa file tạm: %s", path)
     except OSError as exc:
         logger.warning("Không thể xóa file tạm %s: %s", path, exc)
-
-
-def chunk_text(text: str, max_chars: int) -> list[str]:
-    """Chia văn bản thành các đoạn nhỏ không vượt quá max_chars ký tự."""
-    if max_chars <= 0:
-        return [text]
-    if not text:
-        return []
-    if len(text) <= max_chars:
-        return [text]
-
-    chunks: list[str] = []
-    start = 0
-    text_len = len(text)
-    while start < text_len:
-        end = min(start + max_chars, text_len)
-        # Cắt ngang dòng gần nhất để không từ bị vét cắt quá nhiều
-        if end < text_len:
-            newline = text.rfind("\n", start, end)
-            if newline != -1 and newline > start:
-                end = newline + 1
-        chunks.append(text[start:end].strip())
-        start = end
-    return [c for c in chunks if c]

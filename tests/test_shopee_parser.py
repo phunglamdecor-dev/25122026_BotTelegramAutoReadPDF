@@ -11,7 +11,7 @@ from bot.shopee_parser import (
 
 
 def test_normalize_pdf_text_basic():
-    """Kiem tra normalize_pdf_text xoa khoang trang thua va ky dieu khien."""
+    """Kiem tra normalize_pdf_text xoa khoang trang thua lien tiep."""
     result = normalize_pdf_text("  Xin   chao   cac   ban  ")
     assert result == "Xin chao cac ban", f"Ket qua: {repr(result)}"
     print("PASS: test_normalize_pdf_text_basic")
@@ -56,6 +56,15 @@ def test_normalize_pdf_text_preserves_vietnamese():
     print("PASS: test_normalize_pdf_text_preserves_vietnamese")
 
 
+def test_normalize_pdf_text_preserves_broken_diacritics():
+    """Kiem tra KHONG tu ý gom nhung chu bi tach dau (ke nguyen nguyen nguyen)."""
+    # Sau normalize toi thieu, khoang trang giua cac ky tu bi tach van duoc giu
+    result = normalize_pdf_text("T ổ ng s ả n ph ẩ m")
+    # Khoang trang giua cac ky tu bi tach van con lai (chi gom nhieu khoang trang thanh mot)
+    assert "T ổ ng" in result or "T ổ ng" in result, f"Khong giu nguyen: {result}"
+    print("PASS: test_normalize_pdf_text_preserves_broken_diacritics")
+
+
 def test_normalize_pdf_text_empty():
     """Kiem tra tra ve chuoi rong neu dau vao rong."""
     assert normalize_pdf_text("") == ""
@@ -85,7 +94,6 @@ def test_split_text_for_telegram_splits_at_newline():
     """Kiem tra cat tai xuong dong neu co."""
     text = "Dong 1\nDong 2\nDong 3\nDong 4"
     parts = split_text_for_telegram(text, max_chars=20)
-    # Mỗi phần <= 20 ky tu và cố gắng cat ở xuong dong
     for p in parts:
         assert len(p) <= 20, f"Phan vuot gioi han: {repr(p)} ({len(p)})"
     print("PASS: test_split_text_for_telegram_splits_at_newline")
@@ -105,6 +113,7 @@ if __name__ == "__main__":
     test_normalize_pdf_text_control_chars()
     test_normalize_pdf_text_preserves_pipe_and_sl()
     test_normalize_pdf_text_preserves_vietnamese()
+    test_normalize_pdf_text_preserves_broken_diacritics()
     test_normalize_pdf_text_empty()
     test_split_text_for_telegram_short()
     test_split_text_for_telegram_long()

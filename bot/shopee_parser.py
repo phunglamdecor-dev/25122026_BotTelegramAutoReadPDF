@@ -1,26 +1,34 @@
 import logging
-import re
 
 logger = logging.getLogger(__name__)
 
 
 def normalize_pdf_text(text: str) -> str:
-    """Chuan hoa text tu pypdf truoc khi gui Telegram.
+    """Chuan hoa text tu pypdf/pdfplumber truoc khi gui Telegram.
 
-    Buoc xu ly (toi thieu, khong xoa noi dung):
-      1. Thay het ky dieu khien/BOM (luon \n, \t, \r, \ufeff, ...) thanh khoang trang.
-      2. Gom nhieu khoang trang lien lap thanh mot khoang trang don.
+    Chi d toi thieu, khong xoa noi dung, khong tu ý xoa cum tu,
+    khong cat mat dau || hay SL:.
+
+    Buoc xu ly:
+      1. Thay ky tu BOM (U+FEFF) va ky dieu khien boi khoang trang.
+      2. Gom nhieu khoang trang (bao gom \n, \t, \r) thanh mot khoang trang don.
       3. Xoa khoang trang o dau/cuoi chuoi.
-      - Khong tu ý xoa cum tu, khong cat mat dau || hay SL:.
     """
     if not text:
         return ""
 
     # Thay BOM va ky dieu khien boi khoang trang
     text = text.replace("\ufeff", " ")
-    text = re.sub(r"[\x00-\x1f\x7f-\x9f]", " ", text)
+    text = "".join(
+        ch
+        if (ch in "\n\t\r" or (ord(ch) >= 32 and not (127 <= ord(ch) <= 159)))
+        else " "
+        for ch in text
+    )
 
     # Gom nhieu khoang trang (bao gom \n, \t, \r) thanh mot khoang trang don
+    import re
+
     text = re.sub(r"\s+", " ", text)
 
     return text.strip()
