@@ -8,6 +8,7 @@ from telegram.ext import ContextTypes
 from bot import config
 from bot import pdf_utils
 from bot import summarizer
+from bot import shopee_parser
 from bot.logger import (
     logger,
     log_pdf_received,
@@ -117,11 +118,28 @@ async def handle_document(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
             )
             return
 
-        # 3. Chunk neu dai
-        chunks = pdf_utils.chunk_text(text, config.MAX_CHUNK_CHARS)
-        log_chunking(len(text), len(chunks), config.MAX_CHUNK_CHARS)
+        # 3. Thu trich xuat khoang "Noi dung hang" (phieu gui hang Shopee/SPX)
+        # Neu tim thay -> gui ngay, khong can tom tat chung
+        noi_dung_hang = shopee_parser.extract_noi_dung_hang(text)
+        if noi_dung_hang:
+            file_name = document.file_name or "tep PDF"
+            caption = shopee_parser.format_noi_dung_hang_message(file_name, noi_dung_hang)
+            if len(caption) > 4000:
+                caption = caption[:4000] + "\n\n... (noi dung bi cat do gioi han do dai tin nhan)"
+            await _safe_edit_or_reply(processing_msg, message, caption)
+            try:
+                log_response_sent(chat.id, message.message_id, message.message_id, len(caption))
+            except Exception:
+                pass
+            log_info("SHOPEE_PARSER", f"Da gui 'Noi dung hang' cho file {file_name}")
+            return
 
-        # 4. Tom tat tung chunk va gap lai
+        # 4. Fallback: loc bo quang bao/footer, chunk va tom tat chung neu khong phai phieu gui hang
+        filtered_text = shopee_parser.filter_footer_ads(text)
+        chunks = pdf_utils.chunk_text(filtered_text, config.MAX_CHUNK_CHARS)
+        log_chunking(len(filtered_text), len(chunks), config.MAX_CHUNK_CHARS)
+
+        # 5. Tom sat tung chunk va gap lai
         summaries = []
         for idx, chunk in enumerate(chunks, start=1):
             method = "LLM" if config.SUMMARY_LLM_API_KEY else "trich_xuat_noi_gian"
