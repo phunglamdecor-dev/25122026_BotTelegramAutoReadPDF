@@ -98,7 +98,7 @@ async def handle_document(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
             quote=True,
         )
     except Exception as exc:
-        log_warn("GUI_THONG_BAO_XU_LY", f"Khong gui duoc tin nhan 'dang xu ly': {exc}")
+        log_warn("GUI_THONG_BAY_XU_LY", f"Khong gui duoc tin nhan 'dang xu ly': {exc}")
 
     local_path: Optional[str] = None
     try:
@@ -135,17 +135,54 @@ async def handle_document(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
         detection = detect_product_table(local_path)
         source_label = get_source_label(detection.source)
 
-        # 5. Gui ten file + phan loai don + noi dung da chuan hoa (HTML escape an toàn)
+        # 5. Gui ten file + phan loai don + noi dung da chuan hoa (HTML escape an toan)
+        #    Neu la tiktok_shop va co rows da tach cot -> hien thi bang da tach
+        #    Neu la unknown hoac rows trong -> fallback ve text phinh da chuan hoa
         file_name = document.file_name or "tep PDF"
         safe_name = html.escape(file_name)
         safe_label = html.escape(source_label)
-        body = html.escape(norm_text) if norm_text else "(khong co noi dung)"
-        caption = (
-            f"📄 Tóm tắt tệp: <b>{safe_name}</b>\n"
-            f"🏷 Phân loại đơn: <b>{safe_label}</b>\n\n{body}"
-        )
 
-        # 5. Chia nhieu tin neu vuot gioi han Telegram (~4096 ky tu)
+        if detection.source == "tiktok_shop" and detection.rows:
+            # Hien thi bang da tach cot: Product Name | SKU | Seller SKU | Qty
+            headers = detection.headers or ["Product Name", "SKU", "Seller SKU", "Qty"]
+            lines: list[str] = []
+            lines.append("📄 Tóm tắt tệp: <b>{safe_name}</b>".format(safe_name=safe_name))
+            lines.append("🏷 Phân loại đơn: <b>{safe_label}</b>".format(safe_label=safe_label))
+            lines.append("")
+            lines.append("<b>Chi tiết sản phẩm:</b>")
+            for row in detection.rows:
+                cells = []
+                for h in headers:
+                    val = html.escape(str(row.get(h, "")))
+                    cells.append(f"{h}: {val}")
+                lines.append(" | ".join(cells))
+            body = "\n".join(lines)
+        else:
+            # Fallback: text phinh da chuan hoa (Shopee/SPX hoac unknown)
+            body = html.escape(norm_text) if norm_text else "(khong co noi dung)"
+            caption = (
+                f"📄 Tóm tắt tệp: <b>{safe_name}</b>\n"
+                f"🏷 Phân loại đơn: <b>{safe_label}</b>\n\n{body}"
+            )
+            # Chia nhieu tin neu vuot gioi han Telegram (~4096 ky tu)
+            parts = shopee_parser.split_text_for_telegram(caption, max_chars=4000)
+            for idx, part in enumerate(parts):
+                await _safe_edit_or_reply(
+                    processing_msg if idx == 0 else None,
+                    message,
+                    part,
+                    parse_mode="HTML",
+                )
+            try:
+                log_response_sent(chat.id, message.message_id, message.message_id, len(caption))
+            except Exception:
+                pass
+            log_info("PDF_XU_LY", f"Da gui noi dung PDF cho file {file_name} ({len(parts)} tin)")
+            return
+
+        caption = body
+
+        # Chia nhieu tin neu vuot gioi han Telegram (~4096 ky tu)
         parts = shopee_parser.split_text_for_telegram(caption, max_chars=4000)
         for idx, part in enumerate(parts):
             await _safe_edit_or_reply(

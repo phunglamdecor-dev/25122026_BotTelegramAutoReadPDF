@@ -546,6 +546,106 @@ def test_extract_tiktok_by_x_coords_not_found():
     print("PASS: test_extract_tiktok_by_x_coords_not_found")
 
 
+# ============================================================================
+# Test end-to-end: detect -> format cho tiktok_shop
+# ============================================================================
+
+def test_end_to_end_tiktok_case_5d10ce31797473858616():
+    """Test end-to-end: detect bang TikTok Shop -> format tin nhan.
+
+    Simulate file [C@5d10ce31797473858616.pdf:
+    Product Name = "Chong Chong Cau Vong 6 canh 12 mau Trang Tri San Vuong Ngoai Troi Nhua Chiu Nang Mua Cho ngay 2/9"
+    SKU = "||1 C.Chong Cau Vong"
+    Seller SKU = ""
+    Qty = "1"
+
+    Ket qua: SKU KHONG duoc xen vao Product Name.
+    """
+    # Header words
+    header_words = [
+        {"text": "Product", "x0": 50, "x1": 100, "top": 200, "bottom": 210},
+        {"text": "Name", "x0": 105, "x1": 145, "top": 200, "bottom": 210},
+        {"text": "SKU", "x0": 400, "x1": 425, "top": 200, "bottom": 210},
+        {"text": "Seller", "x0": 600, "x1": 640, "top": 200, "bottom": 210},
+        {"text": "SKU", "x0": 645, "x1": 670, "top": 200, "bottom": 210},
+        {"text": "Qty", "x0": 800, "x1": 820, "top": 200, "bottom": 210},
+    ]
+    data_words = [
+        # Product Name: x0 < 225 (midpoint of Product.x0=50 and SKU.x0=400)
+        {"text": "Chong", "x0": 50, "x1": 75, "top": 230, "bottom": 240},
+        {"text": "Chong", "x0": 80, "x1": 105, "top": 230, "bottom": 240},
+        {"text": "Cau", "x0": 110, "x1": 135, "top": 230, "bottom": 240},
+        {"text": "Vong", "x0": 140, "x1": 165, "top": 230, "bottom": 240},
+        {"text": "6", "x0": 170, "x1": 180, "top": 230, "bottom": 240},
+        {"text": "canh", "x0": 185, "x1": 210, "top": 230, "bottom": 240},
+        {"text": "12", "x0": 215, "x1": 230, "top": 230, "bottom": 240},
+        # SKU: 225 <= x0 < 500
+        {"text": "||1", "x0": 230, "x1": 255, "top": 230, "bottom": 240},
+        {"text": "C.", "x0": 260, "x1": 280, "top": 230, "bottom": 240},
+        {"text": "Chong", "x0": 285, "x1": 310, "top": 230, "bottom": 240},
+        {"text": "Cau", "x0": 315, "x1": 340, "top": 230, "bottom": 240},
+        {"text": "Vong", "x0": 345, "x1": 370, "top": 230, "bottom": 240},
+        # Qty: x0 >= 700
+        {"text": "1", "x0": 750, "x1": 760, "top": 230, "bottom": 240},
+        # Stop marker
+        {"text": "Qty", "x0": 800, "x1": 820, "top": 300, "bottom": 310},
+        {"text": "Total:", "x0": 825, "x1": 870, "top": 300, "bottom": 310},
+    ]
+    page = _MockPage(data_words + header_words, page_number=0)
+    result = _extract_tiktok_by_x_coords(page, page_idx=0)
+    assert result is not None, "Phai phat hien TikTok Shop"
+    assert result.source == "tiktok_shop", f"Source sai: {result.source}"
+    assert len(result.rows) >= 1, f"Phai co it nhat 1 hang, nhan duoc {len(result.rows)}"
+
+    row = result.rows[0]
+
+    # Kiem tra Product Name KHONG chua SKU
+    product_name = row.get("Product Name", "")
+    assert "Chong Chong" in product_name, f"Product Name phai chua 'Chong Chong': {product_name}"
+    assert "Cau Vong" in product_name, f"Product Name phai chua 'Cau Vong': {product_name}"
+    assert "6 canh 12" in product_name, f"Product Name phai chua '6 canh 12': {product_name}"
+    assert "||1" not in product_name, f"Product Name KHONG duoc chua SKU '||1': {product_name}"
+    assert "C.Chong" not in product_name, f"Product Name KHONG duoc chua SKU 'C.Chong': {product_name}"
+
+    # Kiem tra SKU chua "||1 C.Chong Cau Vong"
+    sku = row.get("SKU", "")
+    assert "||1" in sku, f"SKU phai chua '||1': {sku}"
+    assert "C.Chong" in sku or "C. Chong" in sku, f"SKU phai chua 'C.Chong': {sku}"
+    assert "Cau Vong" in sku, f"SKU phai chua 'Cau Vong': {sku}"
+
+    # Kiem tra Seller SKU = ""
+    seller_sku = row.get("Seller SKU", "")
+    assert seller_sku == "", f"Seller SKU phai rong: '{seller_sku}'"
+
+    # Kiem tra Qty
+    qty = row.get("Qty", "")
+    assert qty == "1", f"Qty phai bang '1': '{qty}'"
+
+    # Kiem tra format tin nhan nhung dang handlers.py
+    headers = result.headers or ["Product Name", "SKU", "Seller SKU", "Qty"]
+    lines = []
+    lines.append("📄 Tóm tắt tệp: <b>test.pdf</b>")
+    lines.append("🏷 Phân loại đơn: <b>TikTok Shop</b>")
+    lines.append("")
+    lines.append("<b>Chi tiết sản phẩm:</b>")
+    for r in result.rows:
+        cells = []
+        for h in headers:
+            val = html.escape(str(r.get(h, "")))
+            cells.append(f"{h}: {val}")
+        lines.append(" | ".join(cells))
+    body = "\n".join(lines)
+
+    # Kiem tra tin nhan khong bi xen lot SKU vao Product Name
+    assert "Product Name: Chong Chong Cau Vong" in body, f"Tin nhan phai chua Product Name chuan: {body}"
+    assert "SKU: ||1 C." in body, f"Tin nhan phai chua SKU: {body}"
+    assert "Qty: 1" in body, f"Tin nhan phai chua Qty: {body}"
+    # KHONG duoc co "SKU: ||1" o trong Product Name
+    assert "Product Name: Chong Chong Cau Vong 6 canh 12" in body, f"Tin nhan phai chua Product Name day du: {body}"
+
+    print("PASS: test_end_to_end_tiktok_case_5d10ce31797473858616")
+
+
 if __name__ == "__main__":
     test_normalize_pdf_text_basic()
     test_normalize_pdf_text_newlines_and_tabs()
@@ -582,6 +682,7 @@ if __name__ == "__main__":
     test_split_columns_by_x_basic()
     test_split_columns_by_x_empty()
     test_tiktok_case_5d10ce31797473858616()
+    test_end_to_end_tiktok_case_5d10ce31797473858616()
     test_extract_tiktok_by_x_coords_found()
     test_extract_tiktok_by_x_coords_not_found()
     print("\nTat ca test da thuc hien thanh cong!")

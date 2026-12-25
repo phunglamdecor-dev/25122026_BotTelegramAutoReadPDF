@@ -100,7 +100,8 @@ SHOPEE_END_MARKERS = [
 # ============================================================================
 
 TIKO_HEADER_KEYWORDS = ("product name", "sku", "seller sku", "qty")
-TIKTOK_STOP_MARKERS = ("qty total:", "order id:")
+TIKTOK_STOP_MARKERS = ("qty total:", "order id:", "order date:")
+TIKO_HEADER_Y_TOLERANCE = 6.0  # cho phép từ rời trên cùng dòng header
 
 
 def _words_of_page(page) -> list[dict]:
@@ -196,8 +197,11 @@ def _compute_column_boundaries(merged_headers: list[dict]) -> list[tuple[float, 
 
 
 def _find_tiktok_header_band(words: list[dict]) -> list[dict] | None:
-    """Tìm y-band chứa header TikTok Shop: Product Name, SKU, Qty (có thể có Seller SKU)."""
-    bands = _group_by_yband(words, y_tolerance=4.0)
+    """Tìm y-band chứa header TikTok Shop: Product Name, SKU, Qty (có thể có Seller SKU).
+    
+    Cho phép từ rời (ví dụ: "Seller" + "SKU" tách nhau) với sai số top ±TIKO_HEADER_Y_TOLERANCE pt.
+    """
+    bands = _group_by_yband(words, y_tolerance=TIKO_HEADER_Y_TOLERANCE)
     for band in bands:
         band_norm = _strip_diacritics(_band_text(band).lower())
         has_product = "product name" in band_norm
