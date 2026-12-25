@@ -36,8 +36,10 @@ def normalize_pdf_text(text: str) -> str:
       2. Xoa khoang trang giua cac ky tu tieng Viet bi tach chi khi
          trai la doan ngan (1-2 ky tu) va phai bat dau bang chu cai thuong
          (vi du: "P hamDecor" -> "PhamDecor", "D ây" -> "Dây",
-         "T ổ ng" -> "Tong"). Giu nguyen khoang trang xung quanh chu so,
-         dau dau cau va cac tu binh thuong ("Nội dung", "sản phẩm").
+         "T ổ ng" -> "Tong"). KHONG xoa neu trai la chu hoa gom nhieu ky tu
+         (vi du: "SL", "VND") de kho bi loi "SL san pham" -> "SLsản phẩm".
+         Giu nguyen khoang trang xung quanh chu so, dau dau cau va cac tu
+         binh thuong.
       3. Gom nhieu khoang trang lien lap lai thanh mot.
     """
     if not text:
@@ -74,9 +76,12 @@ def normalize_pdf_text(text: str) -> str:
             # Chi xoa khoang trang neu:
             #   - hai ben deu la chu cai
             #   - doan phai bat dau bang chu cai thuong
-            #   - (trai la 1 ky tu -> gom luon) HOAC (trai 2-4 ky tu VA phai 1-2 ky tu)
+            #   - trai KHONG la toan chu hoa (de bao loi "SL", "VND", ...)
+            #   - (trai la 1 ky tu) HOAC (trai 2-4 ky tu VA phai 1-2 ky tu)
+            is_all_upper = prev_word_alpha.isupper() and len(prev_word_alpha) >= 2
             if (
                 prev_word_alpha
+                and not is_all_upper
                 and prev_word_alpha[-1].isalpha()
                 and nxt.isalpha()
                 and nxt.islower()
@@ -142,13 +147,21 @@ def extract_products_from_section(content_section: str) -> list[dict]:
     """
     products: list[dict] = []
 
-    # Tim cac khoang san pham: "<chi so>. <noi dung>" cho den "<chi so tiep theo>." hoac cuoi chuoi
+    # Pattern 1: "<chi so>. <noi dung>" - tach boi "<chi so tiep theo>." hoac cuoi chuoi
     product_split_pattern = re.compile(
         r"(\d+)\.\s+(.+?)(?=\s+\d+\.\s+|$)",
         flags=re.DOTALL,
     )
 
-    for m in product_split_pattern.finditer(content_section):
+    matches = list(product_split_pattern.finditer(content_section))
+    if not matches:
+        # Pattern 2 fallback: tim "<chi so>." bat ky o dau, lay den ket thuc hoac "<chi so>." tiep theo
+        product_split_pattern = re.compile(
+            r"(\d+)\.\s+([^\d]*(?:\d[^\d]*)*)",
+        )
+        matches = list(product_split_pattern.finditer(content_section))
+
+    for m in matches:
         index = m.group(1)
         rest = m.group(2).strip()
         if not rest:
@@ -161,9 +174,9 @@ def extract_products_from_section(content_section: str) -> list[dict]:
             # Lay phan sau "||"
             pipe_parts = rest.split("||", 1)
             after_pipe = pipe_parts[1].strip()
-            # Loai bo ", SL: <so>" o cuoi
+            # Loai bo ", SL: <so>" hoac " SL: <so>" o cuoi
             sl_match = re.search(
-                r",\s*SL\s*:\s*(\d+)\s*$", after_pipe, flags=re.IGNORECASE
+                r",?\s*SL\s*:\s*(\d+)\s*$", after_pipe, flags=re.IGNORECASE
             )
             if sl_match:
                 so_luong = sl_match.group(1)
@@ -175,7 +188,7 @@ def extract_products_from_section(content_section: str) -> list[dict]:
         else:
             # Fallback: lay ten truoc "SL:"
             sl_match = re.search(
-                r"\bSL\s*:\s*(\d+)\s*$", rest, flags=re.IGNORECASE
+                r",?\s*\bSL\s*:\s*(\d+)\s*$", rest, flags=re.IGNORECASE
             )
             if sl_match:
                 so_luong = sl_match.group(1)
@@ -201,9 +214,10 @@ def extract_noi_dung_hang(text: str) -> dict | None:
       3. Tim vi tri ket thuc tai cac mốc dung.
       4. Lay doan giua bat dau va ket thuc.
       5. Trich xuat cac san pham theo mau "<chi so>. ... ||<loai hang>, SL: <so luong>"
-      6. Tra ve dict {"header":..., "products":[...]} hoac None neu khong tim thay.
+      6. Tra ve dict {"header":..., "products":[...]} hoac None neu khong tim thay
+         HOAC neu products rỗng (de bot fallback ve luong tom tat cu).
 
-    Tra ve dict neu tim thay, nguoc lai tra ve None.
+    Tra ve dict neu tim thay co san pham, nguoc lai tra ve None.
     """
     if not text:
         return None
@@ -213,11 +227,15 @@ def extract_noi_dung_hang(text: str) -> dict | None:
     if not norm_text:
         return None
 
+    # Chuan hoa de debug
+    logger.debug("SHOPEE_PARSER_NORMALIZED: %s", norm_text[:500])
+
     # Tim vi tri bat dau "Noi dung hang" (khong dau, cho phep khoang trang giua cac ky tu)
     start_marker_norm = _strip_diacritics("Noi dung hang").lower()
     text_norm_for_search = _strip_diacritics(norm_text.lower())
     start_pos = _flexible_find(text_norm_for_search, start_marker_norm)
     if start_pos == -1:
+        logger.debug("SHOPEE_PARSER: khong tim thay 'Noi dung hang'")
         return None
 
     # Lay doan van bat dau tu vi tri bat dau (dung norm_text goc de giu chu in hoa/hop le)
@@ -235,10 +253,14 @@ def extract_noi_dung_hang(text: str) -> dict | None:
     # Cat doan noi dung hang
     content_section = section[:end_pos].strip()
     if not content_section:
+        logger.debug("SHOPEE_PARSER: content_section rong")
         return None
+
+    logger.debug("SHOPEE_PARSER_CONTENT_SECTION: %s", content_section[:500])
 
     # Trich xuat san pham
     products = extract_products_from_section(content_section)
+    logger.debug("SHOPEE_PARSER_PRODUCTS: %s", products)
 
     # Lay header (phan truoc san pham dau tien, chua "Tong SL")
     header = ""
@@ -255,9 +277,9 @@ def extract_noi_dung_hang(text: str) -> dict | None:
             if "tong sl" not in _strip_diacritics(header.lower()):
                 header = ""
     else:
-        # Khong co san pham khop mau, gui toan bo section lam header neu co "Tong SL"
-        if "tong sl" in _strip_diacritics(content_section.lower()):
-            header = content_section
+        # Khong co san pham khop mau -> tra ve None de bot fallback ve tom tat cu
+        logger.debug("SHOPEE_PARSER: khong co san pham khop mau, tra ve None")
+        return None
 
     if not products and not header:
         return None

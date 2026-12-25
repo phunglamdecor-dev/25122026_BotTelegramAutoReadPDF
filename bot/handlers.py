@@ -119,14 +119,15 @@ async def handle_document(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
             return
 
         # 3. Thu trich xuat khoang "Noi dung hang" (phieu gui hang Shopee/SPX)
-        # Neu tim thay -> gui ngay, khong can tom tat chung
+        # Neu tim thay -> gui ngay, khong can tom sat chung
         noi_dung_hang = shopee_parser.extract_noi_dung_hang(text)
+        logger.debug("SHOPEE_PARSER_RESULT: %s", noi_dung_hang)
         if noi_dung_hang:
             file_name = document.file_name or "tep PDF"
             caption = shopee_parser.format_noi_dung_hang_message(file_name, noi_dung_hang)
             if len(caption) > 4000:
                 caption = caption[:4000] + "\n\n... (noi dung bi cat do gioi han do dai tin nhan)"
-            await _safe_edit_or_reply(processing_msg, message, caption)
+            await _safe_edit_or_reply(processing_msg, message, caption, parse_mode="HTML")
             try:
                 log_response_sent(chat.id, message.message_id, message.message_id, len(caption))
             except Exception:
@@ -179,7 +180,7 @@ async def handle_document(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
         if len(caption) > 4000:
             caption = caption[:4000] + "\n\n... (noi dung bi cat do gioi han do dai tin nhan)"
 
-        await _safe_edit_or_reply(processing_msg, message, caption)
+        await _safe_edit_or_reply(processing_msg, message, caption, parse_mode="HTML")
         try:
             log_response_sent(chat.id, message.message_id, message.message_id, len(caption))
         except Exception:
@@ -200,17 +201,18 @@ async def handle_document(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
 
 
 async def _safe_edit_or_reply(
-    processing_msg, message, text: str
+    processing_msg, message, text: str, parse_mode: str | None = None
 ) -> None:
     """Chinh sua tin nhan 'dang xu ly' neu co, ngược lai reply tin nhan goc."""
+    kwargs = {"parse_mode": parse_mode} if parse_mode else {}
     try:
         if processing_msg is not None:
-            await processing_msg.edit_text(text)
+            await processing_msg.edit_text(text, **kwargs)
             return
     except Exception as exc:
         log_warn("CHINH_SUA_TIN_NHAN", f"Khong chinh sua duoc tin nhan xu ly: {exc}")
     try:
-        await message.reply_text(text, quote=True)
+        await message.reply_text(text, quote=True, **kwargs)
     except Exception as exc:
         log_error("GUI_KET_QUA", exc)
 

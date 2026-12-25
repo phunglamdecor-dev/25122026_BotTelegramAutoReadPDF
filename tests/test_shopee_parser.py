@@ -52,6 +52,32 @@ Noi dung h àng (T ổ ng SL s ả n ph ẩ m: 1)
 1. D ây Đ ươ i Ch ôn ... ||3 Dây Kim Tuyến 2m, SL: 2
 """
 
+# === Mau 3b: Thuc te pypdf - "SL san pham" bi gom nhung, can phai duoc phuc hoi ===
+# Sau normalize, "SL s ả n ph ẩ m" tro thanh "SL san pham" (khong bi "SLsan pham")
+SAMPLE_REAL_PYPDF = """
+Ma van don: 123456789012
+Nguoi gui: Nguyen Van A
+Dia chi: Duong ABC, Quan 1, TP Ho Chi Minh
+Dien thoai: 0901234567
+
+Noi dung hang (Tong SL san pham: 2)
+1. Dây Đuôi Chồn ... ||3 Dây Kim Tuyến 2m, SL: 2
+2. Kéo cắt giấy ||Kéo văn phòng 17cm, SL: 1
+
+Nguoi gui phai cam ket
+Tien thu nguoi nhan: 0 VND
+Chuyen hoan sau 7 ngay
+"""
+
+# === Mau 3c: "||" bi xuong ngang do pypdf ===
+SAMPLE_PIPE_NEWLINE = """
+Noi dung hang (Tong SL san pham: 1)
+1. San pham test ... ||3 Dây Kim Tuyến
+2m, SL: 5
+
+Nguoi gui phai cam ket
+"""
+
 # === Mau 4: Khong co "||" (fallback) ===
 SAMPLE_NO_PIPE = """
 Noi dung hang (Tong SL san pham: 1)
@@ -120,6 +146,36 @@ def test_extract_products_broken_diacritics():
     assert products[0]["index"] == "1"
     assert products[0]["so_luong"] == "2"
     print("PASS: test_extract_products_broken_diacritics")
+
+
+def test_real_pypdf_sl_san_pham():
+    """Kiem tra thuc te pypdf: 'SL san pham' KHONG bi gom thanh 'SLsan pham'."""
+    result = extract_noi_dung_hang(SAMPLE_REAL_PYPDF)
+    assert result is not None, f"Phai tim thay 'Noi dung hang', nhan duoc: {result}"
+    products = result.get("products", [])
+    assert len(products) == 2, f"Phai co 2 san pham, nhan duoc {len(products)}: {products}"
+    # San pham 1
+    assert products[0]["index"] == "1"
+    assert products[0]["so_luong"] == "2"
+    # Kiem tra loai hang chua "kim tuyen" (bo dau)
+    assert "kim tuyen" in _norm(products[0]["loai_hang"]), f"Thieu loai hang 1: {products[0]['loai_hang']}"
+    # San pham 2
+    assert products[1]["index"] == "2"
+    assert products[1]["so_luong"] == "1"
+    assert "keo" in _norm(products[1]["loai_hang"]), f"Thieu loai hang 2: {products[1]['loai_hang']}"
+    print("PASS: test_real_pypdf_sl_san_pham")
+
+
+def test_pipe_newline():
+    """Kiem tra khi '||' bi xuong ngang do pypdf."""
+    result = extract_noi_dung_hang(SAMPLE_PIPE_NEWLINE)
+    assert result is not None, f"Phai tim thay 'Noi dung hang', nhan duoc: {result}"
+    products = result.get("products", [])
+    assert len(products) == 1, f"Phai co 1 san pham, nhan duoc {len(products)}"
+    p = products[0]
+    assert p["index"] == "1"
+    assert p["so_luong"] == "5", f"So luong phai la '5', nhan duoc: {p['so_luong']}"
+    print("PASS: test_pipe_newline")
 
 
 def test_extract_products_no_pipe_fallback():
@@ -226,6 +282,8 @@ if __name__ == "__main__":
     test_extract_products_with_pipe()
     test_extract_products_multi_pipe()
     test_extract_products_broken_diacritics()
+    test_real_pypdf_sl_san_pham()
+    test_pipe_newline()
     test_extract_products_no_pipe_fallback()
     test_not_shopee_returns_none()
     test_pipe_no_sl()
