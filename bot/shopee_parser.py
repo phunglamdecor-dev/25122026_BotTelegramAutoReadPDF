@@ -5,132 +5,221 @@ import unicodedata
 
 logger = logging.getLogger(__name__)
 
-# Marker bat dau khung "Nội dung hàng"
-START_MARKER = "Nội dung hàng"
-
-# Marker ket thuc khung (dung luon khi gap)
-END_MARKERS = [
-    "Người gửi phải cam kết",
-    "Tiền thu Người nhận",
-    "Chỉ dẫn giao hàng",
-    "Chữ ký người nhận",
-    "Chuyển hoàn sau",
-    "Giao hàng toàn quốc",
-    "Tuyển NV Giao hàng",
-    "Theo điều kiện điều khoản",
+# Marker ket thuc khung "Noi dung hang" (khong dau, de so sanh)
+END_MARKERS_NORMALIZED = [
+    "nguoi gui phai cam ket",
+    "tien thu nguoi nhan",
+    "chi dan giao hang",
+    "chu ky nguoi nhan",
+    "chuyen hoan sau",
+    "giao hang toan quoc",
+    "tuyen nv giao hang",
+    "theo dieu kien dieu khoan",
+    "ngay dat hang",
+    "ma van don",
+    "ma don hang",
+    "khoi luong toi da",
 ]
 
 
 def _strip_diacritics(text: str) -> str:
-    """Loại dấu tiếng Việt để so sánh không phân biệt dấu."""
+    """Loai dau tieng Viet de so sanh khong phan biet dau."""
     nfkd = unicodedata.normalize("NFKD", text)
     return "".join(c for c in nfkd if not unicodedata.combining(c))
 
 
-def _contains_marker(line: str, marker: str) -> bool:
-    """Kiểm tra line chứa marker (không phân biệt hoa thường và dấu tiếng Việt)."""
-    line_norm = _strip_diacritics(line.lower())
-    marker_norm = _strip_diacritics(marker.lower())
-    return marker_norm in line_norm
+def normalize_pdf_text(text: str) -> str:
+    """Chuan hoa text tu pypdf truoc khi parse.
 
-
-def _is_end_marker(line: str) -> bool:
-    """Kiểm tra một dòng có phải dấu hiệu kết thúc khung 'Nội dung hàng' không."""
-    for marker in END_MARKERS:
-        if _contains_marker(line, marker):
-            return True
-    return False
-
-
-# Cac tu/from quang bao/footer can loc bo neu fallback ve luong trich xuat chung
-FOOTER_AD_PATTERNS = [
-    r"Giao hàng toàn quốc",
-    r"Tuyển NV Giao hàng",
-    r"Theo điều kiện điều khoản",
-    r"0\s*₫|0\s*VNĐ|0\s*VND",
-    r"Mã vận đơn",
-    r"Người gửi:",
-    r"Người nhận:",
-    r"Điện thoại:",
-    r"Địa chỉ:",
-]
-
-
-def _normalize_broken_words(text: str) -> str:
-    """Chuẩn hóa khoảng trắng và ngắt dòng bị tách chữ.
-
-    Ví dụ:
-      - "đi ề u" -> "điều" (khong lam duoc toan bo, chi xoa khoang trang thua)
-      - "P\nhamDecor" -> "PhamDecor"
-      - "abc xyz" -> "abc xyz"
+    Buoc xu ly:
+      1. Gom tat ca khoang trang/xuong dong thanh mot khoang trang don.
+      2. Xoa khoang trang giua cac ky tu tieng Viet bi tach chi khi
+         trai la doan ngan (1-2 ky tu) va phai bat dau bang chu cai thuong
+         (vi du: "P hamDecor" -> "PhamDecor", "D ây" -> "Dây",
+         "T ổ ng" -> "Tong"). Giu nguyen khoang trang xung quanh chu so,
+         dau dau cau va cac tu binh thuong ("Nội dung", "sản phẩm").
+      3. Gom nhieu khoang trang lien lap lai thanh mot.
     """
-    lines = text.split("\n")
-    result_lines: list[str] = []
-    for line in lines:
-        line = line.strip()
-        if not line:
-            continue
-        result_lines.append(line)
+    if not text:
+        return ""
 
-    # Noi cac dong bi b'e tu (khong co so thu tu dau dong, khong co dau cau cuoi dong truoc)
-    merged: list[str] = []
-    for line in result_lines:
-        if merged and not re.match(r"^\d+[\.\)]", line) and not re.search(r"[.!?…]$", merged[-1]):
-            prev = merged.pop()
-            # Neu prev la doan ngan (1-2 ky tu) -> gop khong khoang trang (vi du "P" + "hamDecor" -> "PhamDecor")
-            if len(prev.strip()) <= 2:
-                merged.append(f"{prev}{line}")
-            else:
-                merged.append(f"{prev} {line}")
+    # 1. Gom tat khoang trang trang (bao gom \n, \t, \r) thanh mot khoang trang don
+    text = re.sub(r"\s+", " ", text)
+
+    # 2. Xoa khoang trang giua hai doan ngan neu trai la 1-2 ky tu chu cai
+    #    (hoac trai 3-4 ky tu va phai la 1-2 ky tu) va phai bat dau bang chu cai thuong
+    #    (gom tu bi b'e dong / tach dau tieng Viet)
+    result: list[str] = []
+    current_word: list[str] = []  # cac ky tu cua tu hien dang xay dung
+    i = 0
+    n = len(text)
+    while i < n:
+        c = text[i]
+        if c == " ":
+            nxt = text[i + 1] if i + 1 < n else ""
+            # Dem so ky tu chu cai o cuoi current_word (bo qua dau ngoai)
+            alpha_len = 0
+            for ch in reversed(current_word):
+                if ch.isalpha():
+                    alpha_len += 1
+                else:
+                    break
+            prev_word_alpha = "".join(current_word[-alpha_len:]) if alpha_len else ""
+            # Dem do dai cua doan phai (kep tiep)
+            right_len = 0
+            j = i + 1
+            while j < n and text[j].isalpha():
+                right_len += 1
+                j += 1
+            # Chi xoa khoang trang neu:
+            #   - hai ben deu la chu cai
+            #   - doan phai bat dau bang chu cai thuong
+            #   - (trai 1-2 ky tu) HOAC (trai 3-4 ky tu va phai 1-2 ky tu)
+            if (
+                prev_word_alpha
+                and prev_word_alpha[-1].isalpha()
+                and nxt.isalpha()
+                and nxt.islower()
+                and (
+                    (1 <= len(prev_word_alpha) <= 2)
+                    or (1 <= len(prev_word_alpha) <= 4 and 1 <= right_len <= 2)
+                )
+            ):
+                # Gom vao tu hien tai, bo khoang trang
+                i += 1
+                continue
+            # Ket thuc tu hien tai, them khoang trang
+            if current_word:
+                result.append("".join(current_word))
+                current_word = []
+            result.append(" ")
         else:
-            merged.append(line)
+            current_word.append(c)
+        i += 1
 
-    text = "\n".join(merged)
+    # Them cuoi cung
+    if current_word:
+        result.append("".join(current_word))
 
-    # Xoa khoang trang thua giua cac tu
+    text = "".join(result)
+
+    # 3. Gom nhieu khoang trang lien lap
     text = re.sub(r"\s+", " ", text)
 
     return text.strip()
 
 
+def _contains_marker(line: str, marker: str) -> bool:
+    """Kiem tra line chua marker (khong phan biet hoa thuong va dau tieng Viet)."""
+    line_norm = _strip_diacritics(line.lower())
+    marker_norm = _strip_diacritics(marker.lower())
+    return marker_norm in line_norm
+
+
+def _flexible_find(text_norm: str, marker_norm: str) -> int:
+    """Tim vi tri marker trong text, cho phep khoang trang trang giua cac ky tu.
+
+    Dung de tim "Noi dung hang" ngay ca khi pypdf da tach dau tieng Viet
+    va gom nhung tu (vi du: "N o i d u n g h a n g" van khop voi "Noi dung hang").
+    """
+    if not marker_norm:
+        return -1
+    # Bo khoang trang trong marker, chen \s* giua moi ky tu de cho phep
+    # tim kiem linh hoat (tu bi gom nhung hoac tach khoang trang).
+    marker_chars = [c for c in marker_norm if c != ' ']
+    if not marker_chars:
+        return -1
+    pattern = r"\s*".join(re.escape(c) for c in marker_chars)
+    match = re.search(pattern, text_norm, flags=re.IGNORECASE)
+    return match.start() if match else -1
+
+
 def extract_noi_dung_hang(text: str) -> str | None:
-    """Trich xuat khung 'Noi dung hang' tu text PDF phieu gui hang.
+    """Trich xuat khung 'Noi dung hang' tu text PDF phieu gui hang (Shopee/SPX).
+
+    Luong xu ly:
+      1. Chuan hoa text (normalize_pdf_text).
+      2. Tim vi tri bat dau tu chuoi "Noi dung hang" (khong dau, khong phan biet hoa thuong).
+      3. Tim vi tri ket thuc tai cac mốc dung (nguoi gui phai cam ket, tien thu nguoi nhan, ...).
+      4. Lay doan giua bat dau va ket thuc.
+      5. Trich xuat tieu header (co "Tong SL") va cac dong san pham khop mau:
+         "<chi so>. <ten ...> ... SL: <so luong>"
+      6. Tra ve chuoi da chuan hoa hoac None neu khong tim thay.
 
     Tra ve chuoi da chuan hoa neu tim thay, nguoc lai tra ve None.
     """
     if not text:
         return None
 
-    lines = text.split("\n")
-    start_idx: int | None = None
-
-    # Tim dong bat dau chua "Noi dung hang" (khong phan biet dau)
-    for i, line in enumerate(lines):
-        if _contains_marker(line, START_MARKER):
-            start_idx = i
-            break
-
-    if start_idx is None:
+    # Chuẩn hóa trước khi parse
+    norm_text = normalize_pdf_text(text)
+    if not norm_text:
         return None
 
-    # Thu nhat dong bat dau va cac dong lien ke cho den khi gap end marker
-    collected: list[str] = []
-    for j in range(start_idx, len(lines)):
-        line = lines[j].strip()
-        if not line:
-            continue
-        if _is_end_marker(line):
-            break
-        collected.append(line)
-
-    if not collected:
+    # Tìm vị trí bắt đầu "Noi dung hang" (không dấu, cho phép khoảng trắng giữa các ký tự)
+    start_marker_norm = _strip_diacritics("Noi dung hang").lower()
+    text_norm_for_search = _strip_diacritics(norm_text.lower())
+    start_pos = _flexible_find(text_norm_for_search, start_marker_norm)
+    if start_pos == -1:
         return None
 
-    # Chuan hoa
-    raw = "\n".join(collected)
-    normalized = _normalize_broken_words(raw)
+    # Lấy đoạn văn bản từ vị trí bắt đầu (dùng norm_text gốc để giữ chữ in hoa/hợp lệ)
+    section = norm_text[start_pos:]
 
-    return normalized
+    # Tìm vị trí kết thúc tại các mốc dừng (so sánh sau khi normalize, cho phép khoảng trắng)
+    end_pos = len(section)
+    section_norm = _strip_diacritics(section.lower())
+    for marker in END_MARKERS_NORMALIZED:
+        marker_norm = _strip_diacritics(marker.lower())
+        pos = _flexible_find(section_norm, marker_norm)
+        if pos != -1 and pos < end_pos:
+            end_pos = pos
+
+    # Cắt đoạn nội dung hàng
+    content_section = section[:end_pos].strip()
+    if not content_section:
+        return None
+
+    # Trích xuất các dòng sản phẩm khớp mẫu: "<chi so>. <ten ...> ... SL: <so luong>"
+    product_pattern = re.compile(
+        r"(\d+)\.\s+(.+?)\s+SL\s*:\s*(\d+)",
+        flags=re.IGNORECASE,
+    )
+
+    products: list[str] = []
+    first_product_pos = -1
+    for m in product_pattern.finditer(content_section):
+        idx = m.group(1)
+        name = m.group(2).strip()
+        qty = m.group(3)
+        products.append(f"{idx}. {name} ... SL: {qty}")
+        if first_product_pos == -1:
+            first_product_pos = m.start()
+
+    # Trích xuất header (phần trước sản phẩm đầu tiên, chứa "Tong SL")
+    header = ""
+    if products:
+        if first_product_pos > 0:
+            header = content_section[:first_product_pos].strip()
+            # Chỉ giữ phần chứa "Tong SL" nếu có
+            if "tong sl" not in _strip_diacritics(header.lower()):
+                header = ""
+    else:
+        # Không có sản phẩm khớp mẫu, giữ toàn bộ section làm header nếu có "Tong SL"
+        if "tong sl" in _strip_diacritics(content_section.lower()):
+            header = content_section
+
+    # Xây dựng kết quả
+    result_parts: list[str] = []
+    if header:
+        result_parts.append(header)
+    for p in products:
+        result_parts.append(p)
+
+    if not result_parts:
+        return None
+
+    return "\n".join(result_parts)
 
 
 def extract_content_blocks(text: str) -> dict[str, str | None]:
@@ -158,22 +247,21 @@ def format_noi_dung_hang_message(file_name: str, noi_dung: str) -> str:
 
 
 def filter_footer_ads(text: str) -> str:
-    """Loc bo cac dong quang bao/footer pho bien neu fallback ve luong trich xuat chung."""
+    """Loc bo quang bao/footer cuoi cung truoc khi HTML-escape va gui Telegram."""
     if not text:
         return text
 
+    # Loai cac dong chua quang bao/footer
     lines = text.split("\n")
     kept: list[str] = []
     for line in lines:
         stripped = line.strip()
         if not stripped:
-            kept.append("")
             continue
-        is_ad = False
         line_norm = _strip_diacritics(stripped.lower())
-        for pat in FOOTER_AD_PATTERNS:
-            pat_norm = _strip_diacritics(pat.lower())
-            if re.search(pat_norm, line_norm, flags=re.IGNORECASE):
+        is_ad = False
+        for marker in END_MARKERS_NORMALIZED:
+            if marker in line_norm:
                 is_ad = True
                 break
         if not is_ad:
