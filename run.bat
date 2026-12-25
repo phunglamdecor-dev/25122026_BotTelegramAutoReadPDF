@@ -51,20 +51,11 @@ echo   Da cai dat xong thu vien.
 
 echo [3/4] Kiem tra tap tin cau hinh .env...
 if not exist "%ENV_FILE%" (
-    echo   Chua co .env, dang sao chep tu .env.example...
-    copy "%ENV_EXAMPLE%" "%ENV_FILE%" >nul
-    echo.
-    echo =========================================
-    echo   [CAN VIEC] Tap tin .env da duoc tao tai:
-    echo   %ENV_FILE%
-    echo   Vui long MO tap tin .env va nhap:
-    echo     - TELEGRAM_BOT_TOKEN (bat buoc)
-    echo     - SUMMARY_LLM_API_KEY (tuy chon)
-    echo   Sau do chay lai run.bat.
-    echo =========================================
-    echo.
-    pause
-    exit /b 0
+    echo   Chua co .env, dang tao tu .env.example...
+    if exist "%ENV_EXAMPLE%" (
+        copy "%ENV_EXAMPLE%" "%ENV_FILE%" >nul
+    )
+    echo [CANH BAO] File .env da duoc tao. Vui long sua tep de nhap TELEGRAM_BOT_TOKEN.
 ) else (
     echo   Da co .env.
 )
@@ -74,7 +65,7 @@ call :check_env_token
 if %errorlevel% neq 0 (
     echo.
     echo [LOI] TELEGRAM_BOT_TOKEN chua duoc cau hinh dung trong .env
-    echo   Vui long mo .env va thay the token thuc tu @BotFather.
+    echo   Vui long mo tep .env va nhap token thuc tu @BotFather.
     echo.
     pause
     exit /b 1
