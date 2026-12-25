@@ -81,6 +81,8 @@ if %errorlevel% neq 0 (
 )
 echo   Token da kiem tra ok.
 
+call :check_llm_key
+
 echo.
 echo   Lua chon chay:
 echo     1) Chay bot (polling)
@@ -148,3 +150,15 @@ for /f "usebackq tokens=1,* delims==" %%a in ("%ENV_FILE%") do (
     )
 )
 exit /b 1
+
+:check_llm_key
+for /f "usebackq tokens=1,* delims==" %%a in ("%ENV_FILE%") do (
+    set "key=%%a"
+    set "val=%%b"
+    if "!key!"=="SUMMARY_LLM_API_KEY" (
+        if "!val!"=="" (
+            echo [CANH BAO] SUMMARY_LLM_API_KEY trong - bot se chay che do tom tat trích xuất (pypdf) de test.
+        )
+    )
+)
+exit /b 0

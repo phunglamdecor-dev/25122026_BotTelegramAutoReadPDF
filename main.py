@@ -45,6 +45,10 @@ def build_application():
 
 def main() -> None:
     application = build_application()
+
+    if not config.SUMMARY_LLM_API_KEY:
+        logger.warning("SUMMARY_LLM_API_KEY trong - su dung che do tom tat trich xuất (pypdf) de test.")
+
     log_bot_start(
         token=config.TELEGRAM_BOT_TOKEN,
         poll_interval=config.POLL_INTERVAL,
