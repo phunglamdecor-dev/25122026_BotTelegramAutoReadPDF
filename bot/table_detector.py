@@ -44,6 +44,18 @@ class DetectedProductTable:
         )
 
 
+SOURCE_LABELS = {
+    "tiktok_shop": "TikTok Shop",
+    "shopee_spx": "Shopee / SPX",
+    "unknown": "Chưa xác định",
+}
+
+
+def get_source_label(source: str) -> str:
+    """Tra ve nhãn tieng Viet de doc cua source."""
+    return SOURCE_LABELS.get(source, "Chưa xác định")
+
+
 def _strip_diacritics(text: str) -> str:
     """Loại dấu tiếng Việt để so sánh không phân biệt dấu."""
     nfkd = unicodedata.normalize("NFKD", text)

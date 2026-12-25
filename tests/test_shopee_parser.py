@@ -1,5 +1,6 @@
 import sys
 import os
+import html
 
 # Them duong dich vao he thong de import bot.shopee_parser
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -15,6 +16,7 @@ from bot.table_detector import (
     _looks_like_tiktok_header,
     _clean_table_rows,
     DetectedProductTable,
+    get_source_label,
 )
 
 
@@ -118,6 +120,62 @@ def test_split_text_for_telegram_empty():
     parts = split_text_for_telegram("")
     assert parts == [""], f"Ket qua: {parts}"
     print("PASS: test_split_text_for_telegram_empty")
+
+
+# ============================================================================
+# Test get_source_label (phan loai don)
+# ============================================================================
+
+def test_get_source_label_tiktok_shop():
+    """Kiem tra nhãn 'TikTok Shop' cho source tiktok_shop."""
+    assert get_source_label("tiktok_shop") == "TikTok Shop"
+    print("PASS: test_get_source_label_tiktok_shop")
+
+
+def test_get_source_label_shopee_spx():
+    """Kiem tra nhãn 'Shopee / SPX' cho source shopee_spx."""
+    assert get_source_label("shopee_spx") == "Shopee / SPX"
+    print("PASS: test_get_source_label_shopee_spx")
+
+
+def test_get_source_label_unknown():
+    """Kiem tra nhãn 'Chưa xác định' cho source unknown."""
+    assert get_source_label("unknown") == "Chưa xác định"
+    print("PASS: test_get_source_label_unknown")
+
+
+def test_get_source_label_invalid():
+    """Kiem tra tra ve 'Chưa xác định' cho source khong xac dinh."""
+    assert get_source_label("invalid_source") == "Chưa xác định"
+    assert get_source_label("") == "Chưa xác định"
+    assert get_source_label(None) == "Chưa xác định"
+    print("PASS: test_get_source_label_invalid")
+
+
+# ============================================================================
+# Test format message contains classification line
+# ============================================================================
+
+def test_format_noi_dung_hang_message_includes_classification():
+    """Kiem tra tin nhan format chua dong 'Phan loai don'."""
+    data = {
+        "header": "Noi dung hang (Tong SL san pham: 1)",
+        "products": [
+            {"index": "1", "loai_hang": "3 Dây Kim Tuyến 2m", "so_luong": "2"},
+        ],
+    }
+    # Simulate the caption format from handlers.py
+    safe_name = html.escape("test <script>file</script>.pdf")
+    safe_label = html.escape("Shopee / SPX")
+    body = html.escape("Noi dung hang (Tong SL san pham: 1)\n1. Dây Kim Tuyến 2m ... SL: 2")
+    caption = (
+        f"📄 Tóm tắt tệp: <b>{safe_name}</b>\n"
+        f"🏷 Phân loại đơn: <b>{safe_label}</b>\n\n{body}"
+    )
+    assert "&lt;script&gt;" in caption, "Phai thoat HTML ten file"
+    assert "🏷 Phân loại đơn: <b>Shopee / SPX</b>" in caption, "Phai chua dong Phan loai don"
+    assert "Noi dung hang" in caption, "Phai chua noi dung hang"
+    print("PASS: test_format_noi_dung_hang_message_includes_classification")
 
 
 # ============================================================================
@@ -285,4 +343,9 @@ if __name__ == "__main__":
     test_detect_product_table_unknown()
     test_detect_product_table_shopee_spx()
     test_debug_print_detected_table()
+    test_get_source_label_tiktok_shop()
+    test_get_source_label_shopee_spx()
+    test_get_source_label_unknown()
+    test_get_source_label_invalid()
+    test_format_noi_dung_hang_message_includes_classification()
     print("\nTat ca test da thuc hien thanh cong!")

@@ -8,6 +8,7 @@ from telegram.ext import ContextTypes
 from bot import config
 from bot import pdf_utils
 from bot import shopee_parser
+from bot.table_detector import detect_product_table, get_source_label
 from bot.logger import (
     logger,
     log_pdf_received,
@@ -130,11 +131,19 @@ async def handle_document(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
         # 3. Chuan hoa text (toi thieu: xoa ky dieu khien, gom khoang trang)
         norm_text = shopee_parser.normalize_pdf_text(text)
 
-        # 4. Gui ten file + noi dung da chuan hoa (HTML escape an toàn)
+        # 4. Phat hien nguon don (TikTok Shop / Shopee-SPX / unknown)
+        detection = detect_product_table(local_path)
+        source_label = get_source_label(detection.source)
+
+        # 5. Gui ten file + phan loai don + noi dung da chuan hoa (HTML escape an toàn)
         file_name = document.file_name or "tep PDF"
         safe_name = html.escape(file_name)
+        safe_label = html.escape(source_label)
         body = html.escape(norm_text) if norm_text else "(khong co noi dung)"
-        caption = f"📄 Tóm tắt tệp: <b>{safe_name}</b>\n\n{body}"
+        caption = (
+            f"📄 Tóm tắt tệp: <b>{safe_name}</b>\n"
+            f"🏷 Phân loại đơn: <b>{safe_label}</b>\n\n{body}"
+        )
 
         # 5. Chia nhieu tin neu vuot gioi han Telegram (~4096 ky tu)
         parts = shopee_parser.split_text_for_telegram(caption, max_chars=4000)
