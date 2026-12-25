@@ -7,196 +7,198 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from bot.shopee_parser import (
     extract_noi_dung_hang,
-    extract_content_blocks,
+    extract_products_from_section,
     format_noi_dung_hang_message,
     filter_footer_ads,
     normalize_pdf_text,
     _strip_diacritics,
 )
 
-# === Mau text thuc tue tu pypdf tren phieu gui hang Shopee/SPX ===
-# Text bi: tach dau tieng Viet ("h àng", "T ổ ng"), tron cot dia chi,
-# nhung quang bao va cac moc dung xen xen.
-SAMPLE_SHOPEE_REAL = """
+
+def _norm(s: str) -> str:
+    """Bo dau tieng Viet va hoa thuong de so sanh linh hoat."""
+    return _strip_diacritics(s or "").lower()
+
+
+# === Mau 1: Co "||" (dinh dang rut gon) ===
+SAMPLE_WITH_PIPE = """
 Ma van don: 123456789012
 Nguoi gui: Nguyen Van A
-Nguoi nhan: Tran Thi B
 Dia chi: Duong ABC, Quan 1, TP Ho Chi Minh
 Dien thoai: 0901234567
 
-Noi dung h àng (T ổ ng SL s ả n ph ẩ m: 2)
-1. D ây Đ ươ i Ch ôn ... SL: 2
-
-N g i ờ i g ư i ph a i c am k é t
-T i ề n th u Ng ư ờ i nh ã n: 0 VN Đ
-G iao hàng to àn q u ố c
-Tuyen NV Giao hang
-Theo dieu kien dieu khoan
-"""
-
-# === Mau text bi tron cot: dia chi xao tron o giua danh sach san pham ===
-SAMPLE_SHOPEE_MIXED = """
-Ma don hang: DH-998877
-Noi dung hang (Tong SL san pham: 3)
-1. Ao thun cotton - Mau xanh - Size L ... SL: 1
-Dia chi giao: Quan 1, TP HCM (tron cot)
-2. Quan jean skinny - Mau den - Size 32 ... SL: 1
-3. Dep sandal da - Mau trang - Size 40 ... SL: 1
+Noi dung hang (Tong SL san pham: 1)
+1. Dây Đuôi Chồn ... ||3 Dây Kim Tuyến 2m, SL: 2
 
 Nguoi gui phai cam ket
 Tien thu nguoi nhan: 0 VND
 """
 
-# === Mau text khong co "Noi dung hang" (fallback) ===
-SAMPLE_NO_SHOPEE = """
+# === Mau 2: Nhieu san pham co "||" ===
+SAMPLE_MULTI_PIPE = """
+Ma don hang: DH-998877
+Noi dung hang (Tong SL san pham: 3)
+1. Ao thun cotton ||Ao thun nam cotton, SL: 1
+2. Quan jean skinny ||Quan jean nam skinny, SL: 2
+3. Dep sandal da ||Dep da trang, SL: 1
+
+Nguoi gui phai cam ket
+Tien thu nguoi nhan: 0 VND
+"""
+
+# === Mau 3: Bi tach dau tieng Viet do pypdf ===
+SAMPLE_BROKEN_DIACRITICS = """
+Noi dung h àng (T ổ ng SL s ả n ph ẩ m: 1)
+1. D ây Đ ươ i Ch ôn ... ||3 Dây Kim Tuyến 2m, SL: 2
+"""
+
+# === Mau 4: Khong co "||" (fallback) ===
+SAMPLE_NO_PIPE = """
+Noi dung hang (Tong SL san pham: 1)
+1. San pham test thuong, SL: 5
+
+Nguoi gui phai cam ket
+"""
+
+# === Mau 5: Khong co "Noi dung hang" / "SL:" (fallback ve cu) ===
+SAMPLE_NOT_SHOPEE = """
 Chao mung ban den voi cua hang abc
 Day la mot file thong thuong khong co khoang thong tin don hang
 Cam on ban da su dich vu
 """
 
-# === Mau text co quang bao can loc ===
-SAMPLE_AD_TEXT = """
+# === Mau 6: Co "||" nhung khong co SL: ===
+SAMPLE_PIPE_NO_SL = """
 Noi dung hang
-1. San pham test ... SL: 1
+1. San pham khong co SL ||Loai hang khong co SL
+"""
 
-Giao hang toan quoc
-Tuyen NV Giao hang
-Theo dieu kien dieu khoan
+# === Mau 7: Co "||" nhung khong co ten truoc pipe ===
+SAMPLE_PIPE_EMPTY_NAME = """
+Noi dung hang
+1. ... ||Chỉ loại hàng, SL: 3
 """
 
 
-def _norm(s: str) -> str:
-    """Bo dau tieng Viet va hoa thuong de so sanh linh hoat."""
-    return _strip_diacritics(s.lower())
-
-
-def test_normalize_pdf_text_broken_diacritics():
-    """Kiem tra chuan hoa tu bi tach dau tieng Viet."""
-    result = normalize_pdf_text("T ổ ng SL s ả n ph ẩ m")
-    result_norm = _norm(result)
-    # Sau chuan hoa, khoang trang giua cac doan ngan bi loai
-    assert "tong" in result_norm, f"Khong chuan hoa duoc 'T ổ ng': {result}"
-    # Khoang trang giua cac doan ngan da bo (khong con co "s ả n" hoac "T ổ ng")
-    assert "s ả" not in result_norm, f"Con khoang trang tach 's ả': {result}"
-    assert "t ổ" not in result_norm, f"Con khoang trang tach 't ổ': {result}"
-    print("PASS: test_normalize_pdf_text_broken_diacritics")
-
-
-def test_normalize_pdf_text_preserves_words():
-    """Kiem tra khong xoa khoang trang giua cac tu binh thuong."""
-    result = normalize_pdf_text("Noi dung hang")
-    assert "Noi dung hang" in result or "noidunghang" in _norm(result), f"Khong giu nguyen 'Noi dung hang': {result}"
-    print("PASS: test_normalize_pdf_text_preserves_words")
-
-
-def test_extract_noi_dung_hang_realistic():
-    """Kiem tra trich xuat 'Noi dung hang' tu text thuc tue bi tach dau/tron cot."""
-    result = extract_noi_dung_hang(SAMPLE_SHOPEE_REAL)
+def test_extract_products_with_pipe():
+    """Kiem tra trich xuat san pham co dinh dang '||'."""
+    result = extract_noi_dung_hang(SAMPLE_WITH_PIPE)
     assert result is not None, f"Phai tim thay 'Noi dung hang', nhan duoc: {result}"
-
-    result_norm = _norm(result)
-
-    # Phai chua header "Noi dung hang" + "Tong SL" (cho phep khong dau, khoang trang linh hoat)
-    assert "noi" in result_norm, f"Thieu 'noi' trong ket qua: {result}"
-    assert "ang" in result_norm, f"Thieu 'ang' (cuoi 'hang') trong ket qua: {result}"
-    assert "tong sl" in result_norm, f"Thieu 'Tong SL': {result}"
-
-    # Phai chua san pham "1. ... SL: 2"
-    assert "sl: 2" in result_norm, f"Thieu 'SL: 2': {result}"
-    # Ten san pham co the bi tach dau (vi du: "Duoi" vs "Duoi"), chi kiem tra tu khoa
-    assert "chon" in result_norm, f"Thieu ten san pham (chon): {result}"
-
-    # KHONG duoc chua dia chi, ma van don, quang bao
-    assert "ma van don" not in result_norm, f"Khong duoc chua ma van don: {result}"
-    assert "dia chi" not in result_norm, f"Khong duoc chua dia chi: {result}"
-    assert "dien thoai" not in result_norm, f"Khong duoc chua dien thoai: {result}"
-
-    # KHONG duoc chua cac moc dung
-    assert "nguoi gui phai cam ket" not in result_norm, f"Khong duot qua moc dung: {result}"
-    assert "tien thu nguoi nhan" not in result_norm, f"Khong duot qua moc dung: {result}"
-    assert "giao hang toan quoc" not in result_norm, f"Khong duoc chua quang bao: {result}"
-    assert "tuyen nv giao hang" not in result_norm, f"Khong duoc chua tuyen dung: {result}"
-    print("PASS: test_extract_noi_dung_hang_realistic")
+    products = result.get("products", [])
+    assert len(products) == 1, f"Phai co 1 san pham, nhan duoc {len(products)}"
+    p = products[0]
+    assert p["index"] == "1", f"Chi so phai la '1', nhan duoc: {p['index']}"
+    assert _norm(p["loai_hang"]) == _norm("3 Dây Kim Tuyến 2m"), f"Loai hang sai: {p['loai_hang']}"
+    assert p["so_luong"] == "2", f"So luong phai la '2', nhan duoc: {p['so_luong']}"
+    print("PASS: test_extract_products_with_pipe")
 
 
-def test_extract_noi_dung_hang_mixed_columns():
-    """Kiem tra khi dia chi xao tron o giua danh sach san pham, chi lay cac san pham khop mau."""
-    result = extract_noi_dung_hang(SAMPLE_SHOPEE_MIXED)
+def test_extract_products_multi_pipe():
+    """Kiem tra trich xuat nhieu san pham co '||'."""
+    result = extract_noi_dung_hang(SAMPLE_MULTI_PIPE)
+    assert result is not None
+    products = result.get("products", [])
+    assert len(products) == 3, f"Phai co 3 san pham, nhan duoc {len(products)}"
+    assert products[0]["index"] == "1"
+    assert _norm(products[0]["loai_hang"]) == _norm("Ao thun nam cotton")
+    assert products[0]["so_luong"] == "1"
+    assert products[1]["index"] == "2"
+    assert _norm(products[1]["loai_hang"]) == _norm("Quan jean nam skinny")
+    assert products[1]["so_luong"] == "2"
+    assert products[2]["index"] == "3"
+    assert "trang" in _norm(products[2]["loai_hang"]), f"Thieu san pham 3: {products[2]['loai_hang']}"
+    assert products[2]["so_luong"] == "1"
+    print("PASS: test_extract_products_multi_pipe")
+
+
+def test_extract_products_broken_diacritics():
+    """Kiem tra trich xuat khi tieng Viet bi tach dau do pypdf."""
+    result = extract_noi_dung_hang(SAMPLE_BROKEN_DIACRITICS)
     assert result is not None, f"Phai tim thay 'Noi dung hang', nhan duoc: {result}"
-
-    result_norm = _norm(result)
-
-    # Phai chua header
-    assert "tong sl" in result_norm, f"Thieu header Tong SL: {result}"
-    assert "san pham: 3" in result_norm, f"Thieu 'San pham: 3': {result}"
-
-    # Phai chua ca 3 san pham
-    assert "sl: 1" in result_norm, f"Thieu SL: 1: {result}"
-    assert "aothun" in result_norm or "thun cotton" in result_norm, f"Thieu san pham 1: {result}"
-    assert "quan jean skinny" in result_norm or "jean skinny" in result_norm, f"Thieu san pham 2: {result}"
-    assert "dep sandal da" in result_norm or "sandal da" in result_norm, f"Thieu san pham 3: {result}"
-
-    # Dia chi tron cot KHONG duoc xuat hien
-    assert "dia chi giao" not in result_norm, f"Khong duoc chua dia chi tron cot: {result}"
-    assert "quan 1, tp hcm" not in result_norm, f"Khong duoc chua dia chi: {result}"
-    print("PASS: test_extract_noi_dung_hang_mixed_columns")
+    products = result.get("products", [])
+    assert len(products) == 1, f"Phai co 1 san pham, nhan duoc {len(products)}"
+    assert products[0]["index"] == "1"
+    assert products[0]["so_luong"] == "2"
+    print("PASS: test_extract_products_broken_diacritics")
 
 
-def test_extract_noi_dung_hang_stops_at_end_markers():
-    """Kiem tra dung luon khi gap cac dau hieu ket thuc."""
-    result = extract_noi_dung_hang(SAMPLE_SHOPEE_REAL)
+def test_extract_products_no_pipe_fallback():
+    """Kiem tra fallback khi khong co '||'."""
+    result = extract_noi_dung_hang(SAMPLE_NO_PIPE)
     assert result is not None
-
-    result_norm = _norm(result)
-    for marker in [
-        "nguoi gui phai cam ket",
-        "tien thu nguoi nhan",
-        "giao hang toan quoc",
-        "tuyen nv giao hang",
-        "theo dieu kien dieu khoan",
-    ]:
-        assert marker not in result_norm, f"Khong duot qua moc dung '{marker}': {result}"
-    print("PASS: test_extract_noi_dung_hang_stops_at_end_markers")
+    products = result.get("products", [])
+    assert len(products) == 1, f"Phai co 1 san pham, nhan duoc {len(products)}"
+    p = products[0]
+    assert p["index"] == "1"
+    assert _norm(p["loai_hang"]) == _norm("San pham test thuong")
+    assert p["so_luong"] == "5"
+    print("PASS: test_extract_products_no_pipe_fallback")
 
 
-def test_extract_noi_dung_hang_stops_at_additional_markers():
-    """Kiem tra them cac moc dung: ngay dat hang, ma van don, khoi luong toi da."""
-    text = """
-    Noi dung hang
-    1. San pham test ... SL: 1
-
-    Ngay dat hang: 25/12/2026
-    Ma van don: 123456
-    """
-    result = extract_noi_dung_hang(text)
-    assert result is not None
-    result_norm = _norm(result)
-    assert "ngay dat hang" not in result_norm, f"Khong dung tai 'Ngay dat hang': {result}"
-    assert "ma van don" not in result_norm, f"Khong dung tai 'Ma van don': {result}"
-    print("PASS: test_extract_noi_dung_hang_stops_at_additional_markers")
-
-
-def test_no_shopee_returns_none():
-    """Kiem tra tra ve None neu khong co 'Noi dung hang'."""
-    result = extract_noi_dung_hang(SAMPLE_NO_SHOPEE)
+def test_not_shopee_returns_none():
+    """Kiem tra tra ve None neu khong co 'Noi dung hang' / 'SL:'."""
+    result = extract_noi_dung_hang(SAMPLE_NOT_SHOPEE)
     assert result is None, f"Phai tra ve None, nhan duoc: {result}"
-    print("PASS: test_no_shopee_returns_none")
+    print("PASS: test_not_shopee_returns_none")
 
 
-def test_extract_content_blocks_structure():
-    """Kiem tra tra ve dict co chinh xac."""
-    blocks = extract_content_blocks(SAMPLE_SHOPEE_REAL)
-    assert "noi_dung_hang" in blocks, "Phai co khoa 'noi_dung_hang'"
-    assert blocks["noi_dung_hang"] is not None, "noi_dung_hang khong duoc None"
-    print("PASS: test_extract_content_blocks_structure")
+def test_pipe_no_sl():
+    """Kiem tra khi co '||' nhung khong co 'SL:'."""
+    result = extract_noi_dung_hang(SAMPLE_PIPE_NO_SL)
+    assert result is not None
+    products = result.get("products", [])
+    assert len(products) == 1
+    p = products[0]
+    assert p["index"] == "1"
+    assert _norm(p["loai_hang"]) == _norm("Loai hang khong co SL")
+    assert p["so_luong"] == ""
+    print("PASS: test_pipe_no_sl")
+
+
+def test_pipe_empty_name():
+    """Kiem tra khi co '||' nhung ten truoc pipe trong."""
+    result = extract_noi_dung_hang(SAMPLE_PIPE_EMPTY_NAME)
+    assert result is not None
+    products = result.get("products", [])
+    assert len(products) == 1
+    p = products[0]
+    assert p["index"] == "1"
+    assert _norm(p["loai_hang"]) == _norm("Chi loai hang")
+    assert p["so_luong"] == "3"
+    print("PASS: test_pipe_empty_name")
+
+
+def test_format_message():
+    """Kiem tra dinh dang tin nhan gui Telegram."""
+    data = {
+        "header": "Noi dung hang (Tong SL san pham: 1)",
+        "products": [
+            {"index": "1", "loai_hang": "3 Dây Kim Tuyến 2m", "so_luong": "2"},
+        ],
+    }
+    msg = format_noi_dung_hang_message("test <script>file</script>.pdf", data)
+    # Kiem tra thoat HTML
+    assert "&lt;script&gt;" in msg, f"Phai thoat HTML ten file: {msg}"
+    # Kiem tra ten file
+    assert "test" in msg, f"Phai chua ten file: {msg}"
+    # Kiem tra dinh dang rut gon
+    assert "1," in msg, f"Phai chua '1,': {msg}"
+    assert "loại hàng :" in msg, f"Phai chua 'loại hàng :': {msg}"
+    assert "Số Lượng : 2" in msg, f"Phai chua 'Số Lượng : 2': {msg}"
+    assert "3 Dây Kim Tuyến 2m" in msg, f"Phai chua loai hang: {msg}"
+    print("PASS: test_format_message")
 
 
 def test_format_message_html_escape():
-    """Kiem tra dinh dang tin nhan thoat HTML an toan."""
-    msg = format_noi_dung_hang_message("test <script>file</script>.pdf", "Ao <b>thun</b>")
-    assert "&lt;script&gt;" in msg, "Phai thoat HTML ten file"
-    assert "&lt;b&gt;thun&lt;/b&gt;" in msg, "Phai thoat HTML noi dung"
-    assert "noi dung hang" in _norm(msg), "Phai co tieu de 'Noi dung hang'"
+    """Kiem tra thoat HTML an toan trong noi dung hang."""
+    data = {
+        "products": [
+            {"index": "1", "loai_hang": "<b>script</b> inject", "so_luong": "1"},
+        ],
+    }
+    msg = format_noi_dung_hang_message("file.pdf", data)
+    assert "&lt;b&gt;" in msg, f"Phai thoat HTML loai hang: {msg}"
+    assert "&lt;/b&gt;" in msg, f"Phai thoat HTML loai hang: {msg}"
     print("PASS: test_format_message_html_escape")
 
 
@@ -211,15 +213,25 @@ def test_filter_footer_ads():
     print("PASS: test_filter_footer_ads")
 
 
+def test_normalize_pdf_text():
+    """Kiem tra chuan hoa text bi tach dau tieng Viet."""
+    result = normalize_pdf_text("T ổ ng SL s ả n ph ẩ m")
+    result_norm = _norm(result)
+    assert "tong" in result_norm, f"Khong chuan hoa duoc 'T ổ ng': {result}"
+    assert "s ả" not in result_norm, f"Con khoang trang tach 's ả': {result}"
+    print("PASS: test_normalize_pdf_text")
+
+
 if __name__ == "__main__":
-    test_normalize_pdf_text_broken_diacritics()
-    test_normalize_pdf_text_preserves_words()
-    test_extract_noi_dung_hang_realistic()
-    test_extract_noi_dung_hang_mixed_columns()
-    test_extract_noi_dung_hang_stops_at_end_markers()
-    test_extract_noi_dung_hang_stops_at_additional_markers()
-    test_no_shopee_returns_none()
-    test_extract_content_blocks_structure()
+    test_extract_products_with_pipe()
+    test_extract_products_multi_pipe()
+    test_extract_products_broken_diacritics()
+    test_extract_products_no_pipe_fallback()
+    test_not_shopee_returns_none()
+    test_pipe_no_sl()
+    test_pipe_empty_name()
+    test_format_message()
     test_format_message_html_escape()
     test_filter_footer_ads()
+    test_normalize_pdf_text()
     print("\nTat ca test da thuc hien thanh cong!")

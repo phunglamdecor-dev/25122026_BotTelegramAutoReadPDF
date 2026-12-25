@@ -74,14 +74,14 @@ def normalize_pdf_text(text: str) -> str:
             # Chi xoa khoang trang neu:
             #   - hai ben deu la chu cai
             #   - doan phai bat dau bang chu cai thuong
-            #   - (trai 1-2 ky tu) HOAC (trai 3-4 ky tu va phai 1-2 ky tu)
+            #   - (trai la 1 ky tu -> gom luon) HOAC (trai 2-4 ky tu VA phai 1-2 ky tu)
             if (
                 prev_word_alpha
                 and prev_word_alpha[-1].isalpha()
                 and nxt.isalpha()
                 and nxt.islower()
                 and (
-                    (1 <= len(prev_word_alpha) <= 2)
+                    len(prev_word_alpha) == 1
                     or (1 <= len(prev_word_alpha) <= 4 and 1 <= right_len <= 2)
                 )
             ):
@@ -134,39 +134,96 @@ def _flexible_find(text_norm: str, marker_norm: str) -> int:
     return match.start() if match else -1
 
 
-def extract_noi_dung_hang(text: str) -> str | None:
+def extract_products_from_section(content_section: str) -> list[dict]:
+    """Trich xuat danh sach san pham tu khoang noi dung hang.
+
+    Mau: "1. ... ||3 Dây Kim Tuyến 2m, SL: 2"
+    Tra ve list dict: {"index": "1", "loai_hang": "3 Dây Kim Tuyến 2m", "so_luong": "2"}
+    """
+    products: list[dict] = []
+
+    # Tim cac khoang san pham: "<chi so>. <noi dung>" cho den "<chi so tiep theo>." hoac cuoi chuoi
+    product_split_pattern = re.compile(
+        r"(\d+)\.\s+(.+?)(?=\s+\d+\.\s+|$)",
+        flags=re.DOTALL,
+    )
+
+    for m in product_split_pattern.finditer(content_section):
+        index = m.group(1)
+        rest = m.group(2).strip()
+        if not rest:
+            continue
+
+        loai_hang = ""
+        so_luong = ""
+
+        if "||" in rest:
+            # Lay phan sau "||"
+            pipe_parts = rest.split("||", 1)
+            after_pipe = pipe_parts[1].strip()
+            # Loai bo ", SL: <so>" o cuoi
+            sl_match = re.search(
+                r",\s*SL\s*:\s*(\d+)\s*$", after_pipe, flags=re.IGNORECASE
+            )
+            if sl_match:
+                so_luong = sl_match.group(1)
+                loai_hang = after_pipe[: sl_match.start()].strip()
+            else:
+                loai_hang = after_pipe
+            # Bo dau phay o cuoi neu co
+            loai_hang = loai_hang.rstrip(",").strip()
+        else:
+            # Fallback: lay ten truoc "SL:"
+            sl_match = re.search(
+                r"\bSL\s*:\s*(\d+)\s*$", rest, flags=re.IGNORECASE
+            )
+            if sl_match:
+                so_luong = sl_match.group(1)
+                loai_hang = rest[: sl_match.start()].strip()
+                loai_hang = loai_hang.rstrip(",").strip()
+            else:
+                loai_hang = rest
+                loai_hang = loai_hang.rstrip(",").strip()
+
+        products.append(
+            {"index": index, "loai_hang": loai_hang, "so_luong": so_luong}
+        )
+
+    return products
+
+
+def extract_noi_dung_hang(text: str) -> dict | None:
     """Trich xuat khung 'Noi dung hang' tu text PDF phieu gui hang (Shopee/SPX).
 
     Luong xu ly:
       1. Chuan hoa text (normalize_pdf_text).
       2. Tim vi tri bat dau tu chuoi "Noi dung hang" (khong dau, khong phan biet hoa thuong).
-      3. Tim vi tri ket thuc tai cac mốc dung (nguoi gui phai cam ket, tien thu nguoi nhan, ...).
+      3. Tim vi tri ket thuc tai cac mốc dung.
       4. Lay doan giua bat dau va ket thuc.
-      5. Trich xuat tieu header (co "Tong SL") va cac dong san pham khop mau:
-         "<chi so>. <ten ...> ... SL: <so luong>"
-      6. Tra ve chuoi da chuan hoa hoac None neu khong tim thay.
+      5. Trich xuat cac san pham theo mau "<chi so>. ... ||<loai hang>, SL: <so luong>"
+      6. Tra ve dict {"header":..., "products":[...]} hoac None neu khong tim thay.
 
-    Tra ve chuoi da chuan hoa neu tim thay, nguoc lai tra ve None.
+    Tra ve dict neu tim thay, nguoc lai tra ve None.
     """
     if not text:
         return None
 
-    # Chuẩn hóa trước khi parse
+    # Chuan hoa truoc khi parse
     norm_text = normalize_pdf_text(text)
     if not norm_text:
         return None
 
-    # Tìm vị trí bắt đầu "Noi dung hang" (không dấu, cho phép khoảng trắng giữa các ký tự)
+    # Tim vi tri bat dau "Noi dung hang" (khong dau, cho phep khoang trang giua cac ky tu)
     start_marker_norm = _strip_diacritics("Noi dung hang").lower()
     text_norm_for_search = _strip_diacritics(norm_text.lower())
     start_pos = _flexible_find(text_norm_for_search, start_marker_norm)
     if start_pos == -1:
         return None
 
-    # Lấy đoạn văn bản từ vị trí bắt đầu (dùng norm_text gốc để giữ chữ in hoa/hợp lệ)
+    # Lay doan van bat dau tu vi tri bat dau (dung norm_text goc de giu chu in hoa/hop le)
     section = norm_text[start_pos:]
 
-    # Tìm vị trí kết thúc tại các mốc dừng (so sánh sau khi normalize, cho phép khoảng trắng)
+    # Tim vi tri ket thuc tai cac moc dung (so sanh sau khi normalize, cho phep khoang trang)
     end_pos = len(section)
     section_norm = _strip_diacritics(section.lower())
     for marker in END_MARKERS_NORMALIZED:
@@ -175,60 +232,78 @@ def extract_noi_dung_hang(text: str) -> str | None:
         if pos != -1 and pos < end_pos:
             end_pos = pos
 
-    # Cắt đoạn nội dung hàng
+    # Cat doan noi dung hang
     content_section = section[:end_pos].strip()
     if not content_section:
         return None
 
-    # Trích xuất các dòng sản phẩm khớp mẫu: "<chi so>. <ten ...> ... SL: <so luong>"
-    product_pattern = re.compile(
-        r"(\d+)\.\s+(.+?)\s+SL\s*:\s*(\d+)",
-        flags=re.IGNORECASE,
-    )
+    # Trich xuat san pham
+    products = extract_products_from_section(content_section)
 
-    products: list[str] = []
-    first_product_pos = -1
-    for m in product_pattern.finditer(content_section):
-        idx = m.group(1)
-        name = m.group(2).strip()
-        qty = m.group(3)
-        products.append(f"{idx}. {name} ... SL: {qty}")
-        if first_product_pos == -1:
-            first_product_pos = m.start()
-
-    # Trích xuất header (phần trước sản phẩm đầu tiên, chứa "Tong SL")
+    # Lay header (phan truoc san pham dau tien, chua "Tong SL")
     header = ""
     if products:
-        if first_product_pos > 0:
-            header = content_section[:first_product_pos].strip()
-            # Chỉ giữ phần chứa "Tong SL" nếu có
+        first_idx = products[0]["index"]
+        # Tim vi tri san pham dau tien (bat ky o dau trong chuoi, khong chi o dau dong)
+        first_pattern = re.compile(
+            rf"\b{re.escape(first_idx)}\.\s+", flags=re.IGNORECASE
+        )
+        m = first_pattern.search(content_section)
+        if m and m.start() > 0:
+            header = content_section[: m.start()].strip()
+            # Chi giu phan chua "Tong SL" neu co
             if "tong sl" not in _strip_diacritics(header.lower()):
                 header = ""
     else:
-        # Không có sản phẩm khớp mẫu, giữ toàn bộ section làm header nếu có "Tong SL"
+        # Khong co san pham khop mau, gui toan bo section lam header neu co "Tong SL"
         if "tong sl" in _strip_diacritics(content_section.lower()):
             header = content_section
 
-    # Xây dựng kết quả
-    result_parts: list[str] = []
-    if header:
-        result_parts.append(header)
-    for p in products:
-        result_parts.append(p)
-
-    if not result_parts:
+    if not products and not header:
         return None
 
-    return "\n".join(result_parts)
+    return {"header": header, "products": products}
 
 
-def extract_content_blocks(text: str) -> dict[str, str | None]:
+def format_noi_dung_hang_message(file_name: str, data: dict) -> str:
+    """Dinh dang tin nhan tra ve Telegram: ten file + danh sach rut gon.
+
+    Format:
+      📄 Tóm tắt tệp: <b><ten_file></b>
+      1,
+      loại hàng : <loai hang>
+      Số Lượng : <so luong>
+    """
+    safe_name = html.escape(file_name or "file PDF")
+    products = data.get("products", [])
+    header = data.get("header", "")
+
+    lines: list[str] = []
+    lines.append(f"📄 Tóm tắt tệp: <b>{safe_name}</b>")
+    if header:
+        safe_header = html.escape(header)
+        lines.append(safe_header)
+    for p in products:
+        idx = p.get("index", "")
+        loai = p.get("loai_hang", "")
+        so_luong = p.get("so_luong", "")
+        lines.append(f"{idx},")
+        if loai:
+            safe_loai = html.escape(loai)
+            lines.append(f"loại hàng : {safe_loai}")
+        if so_luong:
+            lines.append(f"Số Lượng : {so_luong}")
+
+    return "\n".join(lines)
+
+
+def extract_content_blocks(text: str) -> dict[str, dict | None]:
     """Trich xuat cac khoang thong tin co thong dung tu phieu gui hang.
 
     Tra ve dict voi cac khoa:
-      - 'noi_dung_hang': noi dung khoang 'Noi dung hang' hoac None
+      - 'noi_dung_hang': dict ket qua extract_noi_dung_hang hoac None
     """
-    result: dict[str, str | None] = {
+    result: dict[str, dict | None] = {
         "noi_dung_hang": None,
     }
 
@@ -237,13 +312,6 @@ def extract_content_blocks(text: str) -> dict[str, str | None]:
         result["noi_dung_hang"] = noi_dung
 
     return result
-
-
-def format_noi_dung_hang_message(file_name: str, noi_dung: str) -> str:
-    """Dinh dang tin nhan tra ve Telegram: ten file + phan 'Noi dung hang'."""
-    safe_name = html.escape(file_name or "file PDF")
-    safe_content = html.escape(noi_dung or "")
-    return f"📄 <b>{safe_name}</b>\n\n📦 <b>Noi dung hang:</b>\n{safe_content}"
 
 
 def filter_footer_ads(text: str) -> str:
