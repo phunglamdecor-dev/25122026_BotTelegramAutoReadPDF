@@ -157,7 +157,7 @@ for /f "usebackq tokens=1,* delims==" %%a in ("%ENV_FILE%") do (
     set "val=%%b"
     if "!key!"=="SUMMARY_LLM_API_KEY" (
         if "!val!"=="" (
-            echo [CANH BAO] SUMMARY_LLM_API_KEY trong - bot se chay che do tom tat trích xuất (pypdf) de test.
+            echo [CANH BAO] SUMMARY_LLM_API_KEY trong - bot chay che do tom tat trich xuat (pypdf) de test.
         )
     )
 )
