@@ -15,10 +15,14 @@ config.json
 # Example config is safe to commit
 !config.example.json
 
-# Temp files
-temp/*.pdf
-temp/*.txt
-!temp/.gitkeep
+# Trash / backup (khong commit)
+_trash/
+
+# Logs (chi luu local, khong commit)
+logs/
+
+# Temp files (bo qua noi dung, giu trong luong temp/)
+temp/
 
 # IDE
 .vscode/
