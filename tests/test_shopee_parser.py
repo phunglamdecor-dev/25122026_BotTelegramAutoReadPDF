@@ -16,11 +16,44 @@ from bot.table_detector import (
     _looks_like_tiktok_header,
     _clean_table_rows,
     _looks_like_tiktok_text,
-    _group_words_by_yband,
-    _detect_tiktok_by_words,
+    _group_by_yband,
+    _split_columns_by_x,
+    _extract_tiktok_by_x_coords,
+    _words_of_page,
+    _find_tiktok_header_band,
+    _find_stop_marker_y,
     DetectedProductTable,
     get_source_label,
 )
+
+
+# ============================================================================
+# Mock classes (duoc dinh nghia truoc cac ham su dung chung)
+# ============================================================================
+
+class _MockWord(dict):
+    """Mock word object like pdfplumber extract_words()."""
+    def __init__(self, text, x0, x1, top, bottom):
+        super().__init__(
+            text=text,
+            x0=x0,
+            x1=x1,
+            top=top,
+            bottom=bottom,
+        )
+
+
+class _MockPage:
+    """Mock pdfplumber page with extract_words()."""
+    def __init__(self, words, page_number=0):
+        self._words = words
+        self.page_number = page_number
+
+    def extract_words(self):
+        return self._words
+
+    def extract_text(self):
+        return "\n".join(w.text for w in self._words)
 
 
 # ============================================================================
@@ -341,11 +374,11 @@ def test_looks_like_tiktok_text_false():
 
 
 # ============================================================================
-# Test _group_words_by_yband
+# Test _group_by_yband
 # ============================================================================
 
-def test_group_words_by_yband():
-    """Kiem tra _group_words_by_yband nhom words theo vung y."""
+def test_group_by_yband():
+    """Kiem tra _group_by_yband nhom words theo vung y."""
     words = [
         {"text": "Product", "x0": 10, "x1": 60, "top": 100, "bottom": 110},
         {"text": "Name", "x0": 65, "x1": 95, "top": 100, "bottom": 110},
@@ -354,80 +387,164 @@ def test_group_words_by_yband():
         {"text": "Ao", "x0": 10, "x1": 30, "top": 120, "bottom": 130},
         {"text": "thun", "x0": 35, "x1": 70, "top": 120, "bottom": 130},
     ]
-    bands = _group_words_by_yband(words, y_tolerance=4.0)
+    bands = _group_by_yband(words, y_tolerance=4.0)
     assert len(bands) == 2, f"Phai co 2 band, nhan duoc {len(bands)}"
     assert len(bands[0]) == 4, f"Band 0 phai co 4 tu, nhan duoc {len(bands[0])}"
     assert len(bands[1]) == 2, f"Band 1 phai co 2 tu, nhan duoc {len(bands[1])}"
-    print("PASS: test_group_words_by_yband")
+    print("PASS: test_group_by_yband")
 
 
-def test_group_words_by_yband_empty():
-    """Kiem tra _group_words_by_yband voi danh sach rong."""
-    assert _group_words_by_yband([]) == []
-    print("PASS: test_group_words_by_yband_empty")
+def test_group_by_yband_empty():
+    """Kiem tra _group_by_yband voi danh sach rong."""
+    assert _group_by_yband([]) == []
+    print("PASS: test_group_by_yband_empty")
 
 
 # ============================================================================
-# Test _detect_tiktok_by_words (Cach 2: mock page)
+# Test _split_columns_by_x
 # ============================================================================
 
-class _MockWord(dict):
-    """Mock word object like pdfplumber extract_words()."""
-    def __init__(self, text, x0, x1, top, bottom):
-        super().__init__(
-            text=text,
-            x0=x0,
-            x1=x1,
-            top=top,
-            bottom=bottom,
-        )
+def test_split_columns_by_x_basic():
+    """Kiem tra _split_columns_by_x phan chung tu vao dung cot."""
+    header_words = [
+        {"text": "Product", "x0": 10, "x1": 60, "top": 100, "bottom": 110},
+        {"text": "Name", "x0": 65, "x1": 95, "top": 100, "bottom": 110},
+        {"text": "SKU", "x0": 160, "x1": 185, "top": 100, "bottom": 110},
+        {"text": "Qty", "x0": 250, "x1": 275, "top": 100, "bottom": 110},
+    ]
+    data_words = [
+        {"text": "Ao", "x0": 10, "x1": 30, "top": 120, "bottom": 130},
+        {"text": "thun", "x0": 35, "x1": 70, "top": 120, "bottom": 130},
+        {"text": "SKU-001", "x0": 160, "x1": 200, "top": 120, "bottom": 130},
+        {"text": "2", "x0": 250, "x1": 260, "top": 120, "bottom": 130},
+    ]
+    rows = _split_columns_by_x(header_words, data_words)
+    assert len(rows) == 1, f"Phai co 1 hang, nhan duoc {len(rows)}"
+    assert rows[0]["Product Name"] == "Ao thun", f"Ket qua: {rows[0]['Product Name']}"
+    assert rows[0]["SKU"] == "SKU-001", f"Ket qua: {rows[0]['SKU']}"
+    assert rows[0]["Qty"] == "2", f"Ket qua: {rows[0]['Qty']}"
+    print("PASS: test_split_columns_by_x_basic")
 
 
-class _MockPage:
-    """Mock pdfplumber page with extract_words()."""
-    def __init__(self, words, page_number=0):
-        self._words = words
-        self.page_number = page_number
-
-    def extract_words(self):
-        return self._words
-
-    def extract_text(self):
-        return "\n".join(w.text for w in self._words)
+def test_split_columns_by_x_empty():
+    """Kiem tra _split_columns_by_x voi header trong."""
+    rows = _split_columns_by_x([], [])
+    assert rows == []
+    print("PASS: test_split_columns_by_x_empty")
 
 
-def test_detect_tiktok_by_words_found():
-    """Kiem tra _detect_tiktok_by_words tim thay header theo toa do y."""
+# ============================================================================
+# Test TikTok Shop case [C@43219471798015370559 (2).pdf
+# ============================================================================
+
+def test_tiktok_case_43219471798015370559():
+    """Kiem tra trich xuat bang TikTok Shop tu file [C@43219471798015370559 (2).pdf.
+
+    Du kien 4 cot:
+      Product Name="30 Moc dinh tuong mini sieu chac treo do tien ich Kich thuoc 2x4cm"
+      SKU="20 Moc sieu dinh"
+      Seller SKU="20MOCTREODO"
+      Qty="1"
+    """
+    # Tao mock page simulation tu du lieu thuc te cua file PDF
+    # Header words (cung hang y, cach nhau khoang cach lon de tach cot)
+    header_words = [
+        {"text": "Product", "x0": 50, "x1": 100, "top": 200, "bottom": 210},
+        {"text": "Name", "x0": 105, "x1": 145, "top": 200, "bottom": 210},
+        {"text": "SKU", "x0": 250, "x1": 275, "top": 200, "bottom": 210},
+        {"text": "Seller", "x0": 350, "x1": 390, "top": 200, "bottom": 210},
+        {"text": "SKU", "x0": 395, "x1": 420, "top": 200, "bottom": 210},
+        {"text": "Qty", "x0": 500, "x1": 520, "top": 200, "bottom": 210},
+    ]
+    data_words = [
+        # Row 1 - Product Name words (x0 trong khoang 50-145)
+        {"text": "30", "x0": 50, "x1": 70, "top": 230, "bottom": 240},
+        {"text": "Moc", "x0": 75, "x1": 100, "top": 230, "bottom": 240},
+        {"text": "dinh", "x0": 105, "x1": 130, "top": 230, "bottom": 240},
+        {"text": "tuong", "x0": 135, "x1": 160, "top": 230, "bottom": 240},
+        {"text": "mini", "x0": 165, "x1": 190, "top": 230, "bottom": 240},
+        # SKU words (x0 trong khoang 250-275)
+        {"text": "20", "x0": 250, "x1": 270, "top": 230, "bottom": 240},
+        {"text": "Moc", "x0": 275, "x1": 300, "top": 230, "bottom": 240},
+        {"text": "sieu", "x0": 305, "x1": 330, "top": 230, "bottom": 240},
+        {"text": "dinh", "x0": 335, "x1": 360, "top": 230, "bottom": 240},
+        # Seller SKU words (x0 trong khoang 350-420)
+        {"text": "20MOCTREODO", "x0": 350, "x1": 430, "top": 230, "bottom": 240},
+        # Qty words (x0 trong khoang 500-520)
+        {"text": "1", "x0": 500, "x1": 510, "top": 230, "bottom": 240},
+        # Stop marker (x0 trong khoang 500-520, top > header_bottom)
+        {"text": "Qty", "x0": 500, "x1": 520, "top": 300, "bottom": 310},
+        {"text": "Total:", "x0": 525, "x1": 570, "top": 300, "bottom": 310},
+    ]
+    page = _MockPage(data_words + header_words, page_number=0)
+    result = _extract_tiktok_by_x_coords(page, page_idx=0)
+    assert result is not None, "Phai phat hien TikTok Shop"
+    assert result.source == "tiktok_shop", f"Source sai: {result.source}"
+    assert len(result.rows) >= 1, f"Phai co it nhat 1 hang, nhan duoc {len(result.rows)}"
+
+    row = result.rows[0]
+    # Kiem tra Product Name
+    product_name = row.get("Product Name", "")
+    assert "30" in product_name, f"Product Name phai chua '30': {product_name}"
+    assert "Moc" in product_name, f"Product Name phai chua 'Moc': {product_name}"
+    assert "dinh" in product_name, f"Product Name phai chua 'dinh': {product_name}"
+    assert "tuong" in product_name, f"Product Name phai chua 'tuong': {product_name}"
+    assert "mini" in product_name, f"Product Name phai chua 'mini': {product_name}"
+
+    # Kiem tra SKU
+    sku = row.get("SKU", "")
+    assert "20" in sku, f"SKU phai chua '20': {sku}"
+    assert "Moc" in sku, f"SKU phai chua 'Moc': {sku}"
+    assert "sieu" in sku, f"SKU phai chua 'sieu': {sku}"
+    assert "dinh" in sku, f"SKU phai chua 'dinh': {sku}"
+
+    # Kiem tra Seller SKU
+    seller_sku = row.get("Seller SKU", "")
+    assert "20MOCTREODO" in seller_sku, f"Seller SKU phai chua '20MOCTREODO': {seller_sku}"
+
+    # Kiem tra Qty
+    qty = row.get("Qty", "")
+    assert "1" in qty, f"Qty phai chua '1': {qty}"
+
+    print("PASS: test_tiktok_case_43219471798015370559")
+
+
+# ============================================================================
+# Test _extract_tiktok_by_x_coords (Cach chinh: ROI by Y + chia cot theo X)
+# ============================================================================
+
+def test_extract_tiktok_by_x_coords_found():
+    """Kiem tra _extract_tiktok_by_x_coords tim thay header va tach cot dung."""
     words = [
-        _MockWord("Product", 10, 60, 100, 110),
-        _MockWord("Name", 65, 95, 100, 110),
-        _MockWord("SKU", 100, 125, 100, 110),
-        _MockWord("Qty", 130, 150, 100, 110),
-        _MockWord("Ao", 10, 30, 120, 130),
-        _MockWord("thun", 35, 70, 120, 130),
-        _MockWord("SKU-001", 100, 140, 120, 130),
-        _MockWord("2", 130, 140, 120, 130),
+        {"text": "Product", "x0": 10, "x1": 60, "top": 100, "bottom": 110},
+        {"text": "Name", "x0": 65, "x1": 95, "top": 100, "bottom": 110},
+        {"text": "SKU", "x0": 160, "x1": 185, "top": 100, "bottom": 110},
+        {"text": "Qty", "x0": 250, "x1": 275, "top": 100, "bottom": 110},
+        {"text": "Ao", "x0": 10, "x1": 30, "top": 120, "bottom": 130},
+        {"text": "thun", "x0": 35, "x1": 70, "top": 120, "bottom": 130},
+        {"text": "SKU-001", "x0": 160, "x1": 200, "top": 120, "bottom": 130},
+        {"text": "2", "x0": 250, "x1": 260, "top": 120, "bottom": 130},
     ]
     page = _MockPage(words, page_number=0)
-    result = _detect_tiktok_by_words(page, page_idx=0)
-    assert result is not None, "Phai phat hien TikTok Shop bang cach 2"
+    result = _extract_tiktok_by_x_coords(page, page_idx=0)
+    assert result is not None, "Phai phat hien TikTok Shop bang cach chinh"
     assert result.source == "tiktok_shop", f"Source sai: {result.source}"
     assert result.page == 0
     assert len(result.rows) >= 1, f"Phai co it nhat 1 hang, nhan duoc {len(result.rows)}"
-    print("PASS: test_detect_tiktok_by_words_found")
+    print("PASS: test_extract_tiktok_by_x_coords_found")
 
 
-def test_detect_tiktok_by_words_not_found():
-    """Kiem tra _detect_tiktok_by_words tra ve None khi khong co header TikTok."""
+def test_extract_tiktok_by_x_coords_not_found():
+    """Kiem tra _extract_tiktok_by_x_coords tra ve None khi khong co header TikTok."""
     words = [
-        _MockWord("Chao", 10, 40, 100, 110),
-        _MockWord("mung", 45, 80, 100, 110),
-        _MockWord("ban", 85, 105, 100, 110),
+        {"text": "Chao", "x0": 10, "x1": 40, "top": 100, "bottom": 110},
+        {"text": "mung", "x0": 45, "x1": 80, "top": 100, "bottom": 110},
+        {"text": "ban", "x0": 85, "x1": 105, "top": 100, "bottom": 110},
     ]
     page = _MockPage(words, page_number=0)
-    result = _detect_tiktok_by_words(page, page_idx=0)
+    result = _extract_tiktok_by_x_coords(page, page_idx=0)
     assert result is None, f"Phai tra ve None, nhan duoc: {result}"
-    print("PASS: test_detect_tiktok_by_words_not_found")
+    print("PASS: test_extract_tiktok_by_x_coords_not_found")
 
 
 if __name__ == "__main__":
@@ -461,8 +578,11 @@ if __name__ == "__main__":
     test_looks_like_tiktok_text_product_name_and_qty()
     test_looks_like_tiktok_text_qty_total_and_order_id()
     test_looks_like_tiktok_text_false()
-    test_group_words_by_yband()
-    test_group_words_by_yband_empty()
-    test_detect_tiktok_by_words_found()
-    test_detect_tiktok_by_words_not_found()
+    test_group_by_yband()
+    test_group_by_yband_empty()
+    test_split_columns_by_x_basic()
+    test_split_columns_by_x_empty()
+    test_tiktok_case_43219471798015370559()
+    test_extract_tiktok_by_x_coords_found()
+    test_extract_tiktok_by_x_coords_not_found()
     print("\nTat ca test da thuc hien thanh cong!")

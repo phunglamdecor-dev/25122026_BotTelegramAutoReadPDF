@@ -96,9 +96,352 @@ SHOPEE_END_MARKERS = [
 ]
 
 # ============================================================================
-# TikTok Shop table detection (pdfplumber extract_tables + words by y + text)
+# TikTok Shop table detection (ROI by Y + split columns by X of header)
 # ============================================================================
 
+TIKO_HEADER_KEYWORDS = ("product name", "sku", "seller sku", "qty")
+TIKTOK_STOP_MARKERS = ("qty total:", "order id:")
+
+
+def _words_of_page(page) -> list[dict]:
+    """Trả về danh sách words từ pdfplumber page với tọa độ x0, x1, top, bottom."""
+    words: list[dict] = []
+    try:
+        page_words = page.extract_words() or []
+    except Exception:
+        return words
+    for w in page_words:
+        words.append(
+            {
+                "text": w.get("text", ""),
+                "x0": float(w.get("x0", 0)),
+                "x1": float(w.get("x1", 0)),
+                "top": float(w.get("top", 0)),
+                "bottom": float(w.get("bottom", 0)),
+            }
+        )
+    return words
+
+
+def _group_by_yband(words: list[dict], y_tolerance: float = 3.0) -> list[list[dict]]:
+    """Nhóm words thành các dải y (y-band) gần nhau, sắp xếp theo (top, x0)."""
+    if not words:
+        return []
+    sorted_words = sorted(words, key=lambda w: (round(w["top"], 1), w["x0"]))
+    bands: list[list[dict]] = []
+    current_band: list[dict] = []
+    current_top: float | None = None
+    for w in sorted_words:
+        if current_top is None or abs(w["top"] - current_top) <= y_tolerance:
+            current_band.append(w)
+            current_top = w["top"] if current_top is None else current_top
+        else:
+            bands.append(current_band)
+            current_band = [w]
+            current_top = w["top"]
+    if current_band:
+        bands.append(current_band)
+    return bands
+
+
+def _band_text(band: list[dict]) -> str:
+    """Nối văn bản của 1 y-band, sắp xếp theo x0."""
+    return " ".join(w["text"] for w in sorted(band, key=lambda w: w["x0"]))
+
+
+def _find_tiktok_header_band(words: list[dict]) -> list[dict] | None:
+    """Tim y-band chua header TikTok Shop: Product Name, SKU, Qty (co the co Seller SKU)."""
+    bands = _group_by_yband(words, y_tolerance=4.0)
+    for band in bands:
+        band_norm = _strip_diacritics(_band_text(band).lower())
+        has_product = "product name" in band_norm
+        has_sku = "sku" in band_norm
+        has_qty = "qty" in band_norm
+        if has_product and has_sku and has_qty:
+            return band
+    return None
+
+
+def _find_stop_marker_y(
+    words: list[dict], header_bottom: float
+) -> float | None:
+    """Tìm y của dòng chứa 'Qty Total:' hoặc 'Order ID:' ngay dưới header."""
+    for w in words:
+        if w["top"] < header_bottom:
+            continue
+        w_norm = _strip_diacritics(w["text"].lower())
+        if any(marker in w_norm for marker in TIKTOK_STOP_MARKERS):
+            return w["bottom"]
+    return None
+
+
+def _split_columns_by_x(
+    header_words: list[dict], data_words: list[dict]
+) -> list[dict]:
+    """Chia cột theo tọa độ X của header, gán từng word vào đúng cột.
+
+    - Tính ranh giới cột từ x0/x1 của các từ header (sắp xếp theo x0).
+    - Gộp các từ header kề nhau thành tên cột duy nhất (ví dụ: "Product Name",
+      "Seller SKU").
+    - Gán từng từ dữ liệu vào cột chứa x0 (hoặc x_center).
+    - Nối các mảnh trong cùng 1 cột theo (top, x0) thành chuỗi liền mạch.
+    - KHÔNG trộn chữ sang cột khác.
+    """
+    if not header_words:
+        return []
+
+    # Sắp xếp header theo x0
+    header_sorted = sorted(header_words, key=lambda w: w["x0"])
+
+    # Gộp các từ header kề nhau (khoảng cách nhỏ giữa x1 của từ trước và x0
+    # của từ sau) thành tên cột duy nhất
+    merged_headers: list[dict] = []
+    current: dict | None = None
+    for w in header_sorted:
+        if current is None:
+            current = dict(w)
+        else:
+            # Nếu khoảng cách giữa x1 của từ hiện tại và x0 của từ mới < 15,
+            # gộp vào cùng một cột header
+            if w["x0"] - current["x1"] < 15:
+                current["text"] = current["text"] + " " + w["text"]
+                current["x1"] = w["x1"]
+            else:
+                merged_headers.append(current)
+                current = dict(w)
+    if current is not None:
+        merged_headers.append(current)
+
+    headers = [w["text"] for w in merged_headers]
+    col_edges: list[tuple[float, float]] = []
+    for ci, w in enumerate(merged_headers):
+        c0 = w["x0"]
+        if ci + 1 < len(merged_headers):
+            c1 = merged_headers[ci + 1]["x0"]
+        else:
+            c1 = float("inf")
+        col_edges.append((c0, c1))
+    n_cols = len(col_edges)
+
+    # Gộp words dữ liệu theo dòng (top) trước, rồi gán vào cột
+    # Sắp xếp data words theo (top, x0)
+    data_sorted = sorted(data_words, key=lambda w: (round(w["top"], 1), w["x0"]))
+
+    rows: dict[float, list[str]] = {}  # top -> [col_values...]
+    for w in data_sorted:
+        wx0 = w["x0"]
+        # Tìm cột chứa x0 của từ
+        col_idx = -1
+        for ci, (c0, c1) in enumerate(col_edges):
+            if c0 <= wx0 < c1 or (ci == n_cols - 1 and wx0 >= c0):
+                col_idx = ci
+                break
+        if col_idx < 0:
+            continue
+        key = round(w["top"], 1)
+        if key not in rows:
+            rows[key] = [""] * n_cols
+        if rows[key][col_idx]:
+            rows[key][col_idx] += " " + w["text"]
+        else:
+            rows[key][col_idx] = w["text"]
+
+    # Xây dựng danh sách rows, sắp xếp theo top
+    result_rows: list[dict] = []
+    for key in sorted(rows.keys()):
+        col_values = rows[key]
+        row_dict: dict = {}
+        for ci, h in enumerate(headers):
+            row_dict[h] = _norm_cell(col_values[ci]) if ci < len(col_values) else ""
+        if any(v.strip() for v in row_dict.values()):
+            result_rows.append(row_dict)
+    return result_rows
+
+
+def _extract_tiktok_by_x_coords(
+    page, page_idx: int
+) -> DetectedProductTable | None:
+    """Trích xuất bảng TikTok Shop bằng ROI theo Y + chia cột theo X của header.
+
+    Quy trình:
+      1. Tìm y-band header chứa "Product Name", "SKU", "Seller SKU", "Qty".
+      2. Giới hạn vùng đọc từ dưới header tới mốc dừng ("Qty Total:" hoặc "Order ID:").
+      3. Tính ranh giới cột từ x0/x1 của header, gán từng word vào đúng cột.
+      4. Nối mảnh trong cột theo (top, x0), KHÔNG trộn chữ sang cột khác.
+      5. Nếu extract_tables() trên ROI trả về bảng hợp lệ, dùng làm đối chiếu;
+         nếu lệch cột, ưu tiên kết quả chia theo tọa độ X.
+    """
+    words = _words_of_page(page)
+    if not words:
+        return None
+
+    header_band = _find_tiktok_header_band(words)
+    if header_band is None:
+        return None
+
+    header_bottom = max(w["bottom"] for w in header_band)
+    stop_y = _find_stop_marker_y(words, header_bottom)
+
+    # Lấy words dữ liệu trong ROI (dưới header, trên stop marker)
+    data_words = [
+        w for w in words
+        if w["bottom"] > header_bottom and (stop_y is None or w["top"] < stop_y)
+    ]
+
+    # Cách chính: chia cột theo tọa độ X của header
+    rows = _split_columns_by_x(header_band, data_words)
+    headers = [w["text"] for w in sorted(header_band, key=lambda w: w["x0"])]
+
+    # Cách đối chiếu: extract_tables() trên toàn trang nếu có
+    extracted_rows: list[dict] = []
+    try:
+        tables = page.extract_tables() or []
+    except Exception:
+        tables = []
+    for table in tables:
+        if not table or len(table) < 2:
+            continue
+        raw_headers = table[0]
+        table_headers = [
+            _norm_cell(str(h)) if h is not None else ""
+            for h in raw_headers
+        ]
+        if not _looks_like_tiktok_header(table_headers):
+            continue
+        table_rows = _clean_table_rows(table[1:], table_headers)
+        # Chỉ coi là đối chiếu nếu số cột khớp và có dữ liệu
+        if len(table_headers) == len(headers) and len(table_rows) > 0:
+            extracted_rows = table_rows
+            break
+
+    # Nếu extract_tables có dữ liệu hợp lệ nhưng cột số khác header X, ưu tiên X-coords
+    final_rows = rows if rows else extracted_rows
+    final_headers = headers
+
+    raw_section = _band_text(header_band) + "\n" + "\n".join(
+        " | ".join(row.get(h, "") for h in final_headers) for row in final_rows
+    )
+    return DetectedProductTable(
+        source="tiktok_shop",
+        page=page_idx,
+        headers=final_headers,
+        rows=final_rows,
+        raw_section=raw_section,
+    )
+
+
+def detect_tiktok_shop_tables(pdf_path: str) -> list[DetectedProductTable]:
+    """Phát hiện bảng TikTok Shop bằng ROI theo Y + chia cột theo X.
+
+    Ưu tiên:
+      1. Chia cột theo tọa độ X của header (ROI theo Y) - cách chính.
+      2. extract_tables() trên toàn trang làm đối chiếu (nếu cột số khớp).
+      3. Fallback text - nếu text chứa ("product name" và "qty") hoặc
+         ("qty total:" và "order id:") -> source="tiktok_shop".
+
+    Trả về danh sách DetectedProductTable (có thể nhiều trang).
+    """
+    results: list[DetectedProductTable] = []
+    try:
+        import pdfplumber
+    except ImportError:
+        logger.error("Thiếu thư viện pdfplumber, không thể phát hiện bảng TikTok Shop")
+        return results
+
+    try:
+        with pdfplumber.open(pdf_path) as pdf:
+            for page_idx, page in enumerate(pdf.pages):
+                result: DetectedProductTable | None = None
+
+                # ---- Cách chính: ROI theo Y + chia cột theo X ----
+                try:
+                    result = _extract_tiktok_by_x_coords(page, page_idx)
+                except Exception as exc:
+                    logger.warning(
+                        "TikTok X-coords lỗi trang %d: %s", page_idx, exc
+                    )
+                    result = None
+
+                if result is not None and len(result.rows) > 0:
+                    logger.info(
+                        "PHAT HIEN TIKTOK_SHOP (X-coords) trang %d: %d hang",
+                        page_idx,
+                        len(result.rows),
+                    )
+                    results.append(result)
+                    continue
+
+                # ---- Cách đối chiếu: extract_tables() toàn trang ----
+                try:
+                    tables = page.extract_tables() or []
+                except Exception as exc:
+                    logger.warning(
+                        "extract_tables lỗi trang %d: %s", page_idx, exc
+                    )
+                    tables = []
+
+                for table in tables:
+                    if not table or len(table) < 2:
+                        continue
+                    raw_headers = table[0]
+                    headers = [
+                        _norm_cell(str(h)) if h is not None else ""
+                        for h in raw_headers
+                    ]
+                    if not _looks_like_tiktok_header(headers):
+                        continue
+                    rows = _clean_table_rows(table[1:], headers)
+                    raw_section = "\n".join(
+                        " | ".join(
+                            _norm_cell(str(c)) if c is not None else ""
+                            for c in row
+                        )
+                        for row in table
+                    )
+                    result = DetectedProductTable(
+                        source="tiktok_shop",
+                        page=page_idx,
+                        headers=headers,
+                        rows=rows,
+                        raw_section=raw_section,
+                    )
+                    logger.info(
+                        "PHAT HIEN TIKTOK_SHOP (extract_tables) trang %d: %d hang",
+                        page_idx,
+                        len(result.rows),
+                    )
+                    results.append(result)
+                    break
+
+                # ---- Cách 3: text fallback ----
+                if result is None:
+                    try:
+                        page_text = page.extract_text() or ""
+                    except Exception:
+                        page_text = ""
+                    if _looks_like_tiktok_text(page_text):
+                        result = DetectedProductTable(
+                            source="tiktok_shop",
+                            page=page_idx,
+                            headers=[],
+                            rows=[],
+                            raw_section=page_text[:500],
+                        )
+                        logger.info(
+                            "PHAT HIEN TIKTOK_SHOP (text fallback) trang %d",
+                            page_idx,
+                        )
+                        results.append(result)
+
+    except Exception as exc:
+        logger.error("Lỗi mở PDF bằng pdfplumber: %s", exc)
+
+    return results
+
+
+# ============================================================================
+# Helper functions (được dùng chung)
+# ============================================================================
 
 def _looks_like_tiktok_header(headers: list[str]) -> bool:
     """Kiểm tra header có phải bảng TikTok Shop (Product Name, SKU, Qty...)."""
@@ -142,234 +485,6 @@ def _looks_like_tiktok_text(text: str) -> bool:
     cond_a = ("product name" in norm and "qty" in norm)
     cond_b = ("qty total:" in norm and "order id:" in norm)
     return cond_a or cond_b
-
-
-def _words_by_y(page) -> list[dict]:
-    """Trả về danh sách words từ pdfplumber page với tọa độ x0, x1, top, bottom."""
-    words = []
-    try:
-        page_words = page.extract_words() or []
-    except Exception:
-        return words
-    for w in page_words:
-        words.append(
-            {
-                "text": w.get("text", ""),
-                "x0": w.get("x0", 0),
-                "x1": w.get("x1", 0),
-                "top": w.get("top", 0),
-                "bottom": w.get("bottom", 0),
-            }
-        )
-    return words
-
-
-def _group_words_by_yband(words: list[dict], y_tolerance: float = 3.0) -> list[list[dict]]:
-    """Nhóm words thành các dải y (y-band) gần nhau."""
-    if not words:
-        return []
-    sorted_words = sorted(words, key=lambda w: (w["top"], w["x0"]))
-    bands: list[list[dict]] = []
-    current_band: list[dict] = []
-    current_top = None
-    for w in sorted_words:
-        if current_top is None or abs(w["top"] - current_top) <= y_tolerance:
-            current_band.append(w)
-            current_top = w["top"] if current_top is None else current_top
-        else:
-            bands.append(current_band)
-            current_band = [w]
-            current_top = w["top"]
-    if current_band:
-        bands.append(current_band)
-    return bands
-
-
-def _detect_tiktok_by_words(
-    page, page_idx: int
-) -> DetectedProductTable | None:
-    """Cách 2: Tìm header TikTok Shop bằng tọa độ words trên cùng một vùng y.
-
-    Nếu tìm thấy dòng header chứa "Product Name", "SKU", "Seller SKU", "Qty"
-    trên cùng một y-band, chia cột theo x0..x1 của các từ header và gán rows
-    theo các dải y phía dưới.
-    """
-    words = _words_by_y(page)
-    if not words:
-        return None
-
-    bands = _group_words_by_yband(words, y_tolerance=4.0)
-
-    header_band: list[dict] | None = None
-    header_text = ""
-    for band in bands:
-        band_text = " ".join(w["text"] for w in band)
-        band_norm = _strip_diacritics(band_text.lower())
-        if (
-            "product name" in band_norm
-            and "sku" in band_norm
-            and "qty" in band_norm
-        ):
-            header_band = band
-            header_text = band_text
-            break
-
-    if header_band is None:
-        return None
-
-    # Sắp xếp header band theo x0 để xác định ranh giới cột
-    header_sorted = sorted(header_band, key=lambda w: w["x0"])
-    col_boundaries: list[tuple[float, float]] = []
-    for w in header_sorted:
-        col_boundaries.append((w["x0"], w["x1"]))
-
-    # Xác định tên cột từ header band
-    headers = [w["text"] for w in header_sorted]
-
-    # Thu thập rows từ các dải y phía dưới header_band
-    header_top = max(w["bottom"] for w in header_band)
-    rows: list[dict] = []
-    for band in bands:
-        band_top = min(w["top"] for w in band)
-        if band_top <= header_top:
-            continue  # bỏ qua header và các dải trên/trùng header
-        band_text = " ".join(w["text"] for w in band)
-        band_norm = _strip_diacritics(band_text.lower())
-        # Bỏ qua nếu là mốc dừng Shopee/SPX
-        if any(
-            _strip_diacritics(m.lower()) in band_norm for m in SHOPEE_END_MARKERS
-        ):
-            continue
-        # Phân bổ từng từ vào cột theo x0
-        row_values: list[str] = [""] * len(col_boundaries)
-        band_sorted = sorted(band, key=lambda w: w["x0"])
-        for w in band_sorted:
-            wx0 = w["x0"]
-            # Tìm cột chứa x0 của từ
-            for ci, (c0, c1) in enumerate(col_boundaries):
-                if c0 <= wx0 < c1 or (ci == len(col_boundaries) - 1 and wx0 >= c0):
-                    if row_values[ci]:
-                        row_values[ci] += " " + w["text"]
-                    else:
-                        row_values[ci] = w["text"]
-                    break
-        # Chuẩn hóa từng ô
-        row_dict: dict = {}
-        for ci, h in enumerate(headers):
-            row_dict[h] = _norm_cell(row_values[ci]) if ci < len(row_values) else ""
-        if any(v.strip() for v in row_dict.values()):
-            rows.append(row_dict)
-
-    if not rows:
-        # Có header nhưng không có row dữ liệu -> vẫn trả về nếu có header TikTok
-        rows = []
-
-    raw_section = header_text + "\n" + "\n".join(
-        " | ".join(row.get(h, "") for h in headers) for row in rows
-    )
-    return DetectedProductTable(
-        source="tiktok_shop",
-        page=page_idx,
-        headers=headers,
-        rows=rows,
-        raw_section=raw_section,
-    )
-
-
-def detect_tiktok_shop_tables(pdf_path: str) -> list[DetectedProductTable]:
-    """Phát hiện bảng TikTok Shop bằng 3 cách (ưu tiên theo thứ tự):
-
-    Cách 1: pdfplumber extract_tables() (có viền).
-    Cách 2: Tìm header theo tọa độ words trên cùng một vùng y (không cần viền).
-    Cách 3: Fallback trong text - nếu text chứa đồng thời ("product name" và "qty")
-            hoặc ("qty total:" và "order id:") -> source="tiktok_shop".
-
-    Trả về danh sách DetectedProductTable (có thể nhiều trang).
-    """
-    results: list[DetectedProductTable] = []
-    try:
-        import pdfplumber
-    except ImportError:
-        logger.error("Thiếu thư viện pdfplumber, không thể phát hiện bảng TikTok Shop")
-        return results
-
-    try:
-        with pdfplumber.open(pdf_path) as pdf:
-            for page_idx, page in enumerate(pdf.pages):
-                result: DetectedProductTable | None = None
-
-                # ---- Cách 1: extract_tables() ----
-                try:
-                    tables = page.extract_tables() or []
-                except Exception as exc:
-                    logger.warning(
-                        "extract_tables lỗi trang %d: %s", page_idx, exc
-                    )
-                    tables = []
-
-                for table in tables:
-                    if not table or len(table) < 2:
-                        continue
-                    raw_headers = table[0]
-                    headers = [
-                        _norm_cell(str(h)) if h is not None else ""
-                        for h in raw_headers
-                    ]
-                    if not _looks_like_tiktok_header(headers):
-                        continue
-                    rows = _clean_table_rows(table[1:], headers)
-                    raw_section = "\n".join(
-                        " | ".join(
-                            _norm_cell(str(c)) if c is not None else ""
-                            for c in row
-                        )
-                        for row in table
-                    )
-                    result = DetectedProductTable(
-                        source="tiktok_shop",
-                        page=page_idx,
-                        headers=headers,
-                        rows=rows,
-                        raw_section=raw_section,
-                    )
-                    break  # tìm thấy qua cách 1, dừng
-
-                # ---- Cách 2: words by y-band (nếu cách 1 chưa tìm thấy) ----
-                if result is None:
-                    result = _detect_tiktok_by_words(page, page_idx)
-
-                if result is not None:
-                    logger.info(
-                        "PHAT HIEN TIKTOK_SHOP trang %d: %d hang",
-                        page_idx,
-                        len(result.rows),
-                    )
-                    results.append(result)
-
-                # ---- Cách 3: text fallback (nếu cả 1 và 2 chưa tìm thấy) ----
-                if result is None:
-                    try:
-                        page_text = page.extract_text() or ""
-                    except Exception:
-                        page_text = ""
-                    if _looks_like_tiktok_text(page_text):
-                        result = DetectedProductTable(
-                            source="tiktok_shop",
-                            page=page_idx,
-                            headers=[],
-                            rows=[],
-                            raw_section=page_text[:500],
-                        )
-                        logger.info(
-                            "PHAT HIEN TIKTOK_SHOP (text fallback) trang %d",
-                            page_idx,
-                        )
-                        results.append(result)
-
-    except Exception as exc:
-        logger.error("Lỗi mở PDF bằng pdfplumber: %s", exc)
-
-    return results
 
 
 # ============================================================================
