@@ -7,7 +7,6 @@ from telegram.ext import ContextTypes
 
 from bot import config
 from bot import pdf_utils
-from bot import summarizer
 from bot import shopee_parser
 from bot.logger import (
     logger,
@@ -39,7 +38,16 @@ def _is_bot_own_message(update: Update) -> bool:
 
 
 async def handle_document(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-    """Xu ly tin nhuan chua file PDF trong nhom / supergroup."""
+    """Xu ly tin nhuan chua file PDF trong nhom / supergroup.
+
+    Luong toi thieu:
+      1. Kiem tra document la PDF, trong nhom/supergroup, khong cua chinh bot.
+      2. Tai file ve, trich xuat text bang pypdf.
+      3. Chuan hoa text bang normalize_pdf_text().
+      4. Gui ten file + noi dung da chuan hoa ve Telegram (parse_mode="HTML").
+      5. Neu dai qua 4096 ky tu, chia nhieu tin nhan lien tiep.
+      6. Luon xoa file tam sau khi xu ly xong.
+    """
     message = update.effective_message
     chat = update.effective_chat
     if not message or not chat:
@@ -81,11 +89,11 @@ async def handle_document(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
         log_warn("FILE_QUA_LON", size_msg)
         return
 
-    # Thong bao dang xu ly (tuychon, giup nguoi dung biet bot dang lam viec)
+    # Thong bao dang xu ly
     processing_msg = None
     try:
         processing_msg = await message.reply_text(
-            "Dang tai va tom tat PDF... vui long cho.",
+            "Dang tai va xu ly PDF... vui long cho.",
             quote=True,
         )
     except Exception as exc:
@@ -105,7 +113,7 @@ async def handle_document(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
             pass
         log_download_done(document.file_id, local_path, file_size_on_disk)
 
-        # 2. Trich xuat van ban
+        # 2. Trich xuat van ban bang pypdf
         text = pdf_utils.extract_text(local_path)
         is_empty = not text
         log_extract_result(local_path, len(text), is_empty)
@@ -114,77 +122,35 @@ async def handle_document(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
                 processing_msg, message,
                 "Khong trich xuat duoc van ban tu file PDF nay. "
                 "Co the file la PDF scan (anh) khong co lop van ban (text layer). "
-                "Vui long su dung PDF co the chon/copy chu hoac chay qua OCR truoc."
+                "Vui long su dung PDF co the chon/copy chu hoac chay qua OCR truoc.",
+                parse_mode="HTML",
             )
             return
 
-        # 3. Thu trich xuat khoang "Noi dung hang" (phieu gui hang Shopee/SPX)
-        # Neu tim thay -> gui ngay, khong can tom sat chung
-        noi_dung_hang = shopee_parser.extract_noi_dung_hang(text)
-        logger.debug("SHOPEE_PARSER_RESULT: %s", noi_dung_hang)
-        if noi_dung_hang:
-            file_name = document.file_name or "tep PDF"
-            caption = shopee_parser.format_noi_dung_hang_message(file_name, noi_dung_hang)
-            if len(caption) > 4000:
-                caption = caption[:4000] + "\n\n... (noi dung bi cat do gioi han do dai tin nhan)"
-            await _safe_edit_or_reply(processing_msg, message, caption, parse_mode="HTML")
-            try:
-                log_response_sent(chat.id, message.message_id, message.message_id, len(caption))
-            except Exception:
-                pass
-            log_info("SHOPEE_PARSER", f"Da gui 'Noi dung hang' cho file {file_name}")
-            return
+        # 3. Chuan hoa text (toi thieu: xoa ky dieu khien, gom khoang trang)
+        norm_text = shopee_parser.normalize_pdf_text(text)
 
-        # 4. Fallback: loc bo quang bao/footer, chunk va tom tat chung neu khong phai phieu gui hang
-        filtered_text = shopee_parser.filter_footer_ads(text)
-        chunks = pdf_utils.chunk_text(filtered_text, config.MAX_CHUNK_CHARS)
-        log_chunking(len(filtered_text), len(chunks), config.MAX_CHUNK_CHARS)
-
-        # 5. Tom sat tung chunk va gap lai
-        summaries = []
-        for idx, chunk in enumerate(chunks, start=1):
-            method = "LLM" if config.SUMMARY_LLM_API_KEY else "trich_xuat_noi_gian"
-            summary = summarizer.summarize(
-                text=chunk,
-                api_key=config.SUMMARY_LLM_API_KEY,
-                base_url=config.SUMMARY_LLM_BASE_URL,
-                model=config.SUMMARY_LLM_MODEL,
-                language=config.SUMMARY_LANGUAGE,
-                timeout=config.REQUEST_TIMEOUT,
-            )
-            success = bool(summary and summary.strip())
-            log_summarize(idx, len(chunks), method, success)
-            summaries.append(summary or "")
-
-        final_summary = summaries[0] if summaries else ""
-        if len(summaries) > 1:
-            combined = "\n\n".join(summaries)
-            method = "LLM" if config.SUMMARY_LLM_API_KEY else "trich_xuat_noi_gian"
-            final_summary = summarizer.summarize(
-                text=combined,
-                api_key=config.SUMMARY_LLM_API_KEY,
-                base_url=config.SUMMARY_LLM_BASE_URL,
-                model=config.SUMMARY_LLM_MODEL,
-                language=config.SUMMARY_LANGUAGE,
-                timeout=config.REQUEST_TIMEOUT,
-            )
-            success = bool(final_summary and final_summary.strip())
-            log_summarize(0, len(chunks), method + "(gop)", success)
-
-        # 5. Gui ket qua vao nhom (reply tin nhan goc)
+        # 4. Gui ten file + noi dung da chuan hoa (HTML escape an toàn)
         file_name = document.file_name or "tep PDF"
-        caption = (
-            f"📄 Tom tat tep: <b>{html.escape(file_name)}</b>\n\n{final_summary}"
-        )
-        # Giu duoi gioi han tin nhuan Telegram (4096 ky tu)
-        if len(caption) > 4000:
-            caption = caption[:4000] + "\n\n... (noi dung bi cat do gioi han do dai tin nhan)"
+        safe_name = html.escape(file_name)
+        body = html.escape(norm_text) if norm_text else "(khong co noi dung)"
+        caption = f"📄 Tóm tắt tệp: <b>{safe_name}</b>\n\n{body}"
 
-        await _safe_edit_or_reply(processing_msg, message, caption, parse_mode="HTML")
+        # 5. Chia nhieu tin neu vuot gioi han Telegram (~4096 ky tu)
+        parts = shopee_parser.split_text_for_telegram(caption, max_chars=4000)
+        for idx, part in enumerate(parts):
+            await _safe_edit_or_reply(
+                processing_msg if idx == 0 else None,
+                message,
+                part,
+                parse_mode="HTML",
+            )
+
         try:
             log_response_sent(chat.id, message.message_id, message.message_id, len(caption))
         except Exception:
             pass
+        log_info("PDF_XU_LY", f"Da gui noi dung PDF cho file {file_name} ({len(parts)} tin)")
 
     except Exception as exc:
         log_error("XU_LY_PDF", exc)
@@ -192,6 +158,7 @@ async def handle_document(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
             processing_msg,
             message,
             "Da xay ra loi khi xu ly file PDF. Vui long thu lai sau hoac lien he quan tri vien bot.",
+            parse_mode="HTML",
         )
     finally:
         # 6. Luon xoa file tam sau khi xu ly xong
