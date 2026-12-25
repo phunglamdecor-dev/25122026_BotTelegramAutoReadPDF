@@ -3,67 +3,75 @@ chcp 65001 >nul
 setlocal enabledelayedexpansion
 
 set "PROJECT_DIR=%~dp0"
-set "VENV_DIR=%PROJECT_DIR%.venv"
+set "VENV_PY=%PROJECT_DIR%.venv\Scripts\python.exe"
 set "REQUIREMENTS=%PROJECT_DIR%requirements.txt"
 set "ENV_FILE=%PROJECT_DIR%.env"
 set "ENV_EXAMPLE=%PROJECT_DIR%.env.example"
 set "MAIN=%PROJECT_DIR%main.py"
+set "DASHBOARD=%PROJECT_DIR%bot\dashboard.py"
 
-echo ==========================================
-echo   TELEGRAM PDF SUMMARY BOT - RUN.BAT
-echo ==========================================
+echo =========================================
+echo   TELEGRAM PDF SUMMARY BOT
+echo =========================================
+echo.
+echo   1) Chay bot (polling)
+echo   2) Chay giao dien giam sat (web dashboard)
+echo   3) Chay ca hai (bot + dashboard)
+echo.
+set /p CHON="Nhap lua chon (1-3): "
 echo.
 
-REM Kiem tra python
+REM Check python exists
 where python >nul 2>&1
 if %errorlevel% neq 0 (
-    echo [Loi] Khong tim thay Python tren he thong. Vui loi cai dat Python truoc.
+    echo [Loi] Khong tim thay Python tren he thong. Vui long cai dat Python truoc.
     pause
     exit /b 1
 )
 
-echo [1/5] Kiem tra va tao mo truong ảo (.venv)...
-if not exist "%VENV_DIR%\Scripts\activate.bat" (
-    echo   Chua co venv, dang tao...
-    python -m venv "%VENV_DIR%"
+REM Tao venv neu chua co
+if not exist "%VENV_PY%" (
+    echo [1/3] Tao mo truong ao (.venv)...
+    python -m venv "%PROJECT_DIR%.venv"
     if %errorlevel% neq 0 (
         echo [Loi] Tao venv that bai.
         pause
         exit /b 1
     )
 ) else (
-    echo   Da co venv.
+    echo [OK] Da co venv.
 )
 
-echo [2/5] Cai dat thu vien tu requirements.txt...
-call "%VENV_DIR%\Scripts\activate.bat"
-python -m pip install -r "%REQUIREMENTS%"
+REM Cai dat thu vien
+echo [2/3] Cai dat thu vien tu requirements.txt...
+call "%VENV_PY%" -m pip install -r "%REQUIREMENTS%"
 if %errorlevel% neq 0 (
     echo [Loi] Cai dat thu vien that bai.
     pause
     exit /b 1
 )
 
-echo [3/5] Kiem tra tap tin cau hinh .env...
+REM Kiem tra .env
+echo [3/3] Kiem tra tap tin cau hinh .env...
 if not exist "%ENV_FILE%" (
     echo   Chua co .env, dang sao chep tu .env.example...
     copy "%ENV_EXAMPLE%" "%ENV_FILE%" >nul
     echo.
-    echo ==========================================
+    echo =========================================
     echo   [CAN VIEC] Tap tin .env da duoc tao tai:
     echo   %ENV_FILE%
-    echo   Vui loi MO tap tin .env va nhap:
+    echo   Vui long MO tap tin .env va nhap:
     echo     - TELEGRAM_BOT_TOKEN (bat buoc)
-    echo     - SUMMARY_LLM_API_KEY (tuychon, neu muon su dung LLM)
+    echo     - SUMMARY_LLM_API_KEY (tuy chon, neu muon su dung LLM)
     echo   Sau do chay lai run.bat.
-    echo ==========================================
+    echo =========================================
     pause
     exit /b 0
 ) else (
     echo   Da co .env.
 )
 
-echo [4/5] Kiem tra bien bat buoc TELEGRAM_BOT_TOKEN...
+REM Kiem tra token
 call :check_env_token
 if %errorlevel% neq 0 (
     echo.
@@ -72,11 +80,41 @@ if %errorlevel% neq 0 (
     exit /b 1
 )
 
-echo [5/5] Dang khoi dong bot...
+REM Chay theo lua chon
+if "%CHON%"=="1" goto run_bot
+if "%CHON%"=="2" goto run_dashboard
+if "%CHON%"=="3" goto run_both
+echo [Loi] Lua chon khong hop le.
+pause
+exit /b 1
+
+:run_bot
 echo.
-echo   Bot chay o che do polling. Nhan Ctrl+C de dung.
-echo ==========================================
-python "%MAIN%"
+echo   Dang chay bot o che do polling. Nhan Ctrl+C de dung.
+echo =========================================
+call "%VENV_PY%" "%MAIN%"
+goto end
+
+:run_dashboard
+echo.
+echo   Dang chay giao dien giam sat tai http://127.0.0.1:5000
+echo   Nhan Ctrl+C de dung.
+echo =========================================
+call "%VENV_PY%" "%DASHBOARD%"
+goto end
+
+:run_both
+echo.
+echo   Dang chay bot va giao dien giam sat.
+echo   Truy cap dashboard tai: http://127.0.0.1:5000
+echo   Nhan Ctrl+C de dung.
+echo =========================================
+start "" "%VENV_PY%" "%DASHBOARD%"
+timeout /t 3 >nul
+call "%VENV_PY%" "%MAIN%"
+goto end
+
+:end
 endlocal
 goto :eof
 
