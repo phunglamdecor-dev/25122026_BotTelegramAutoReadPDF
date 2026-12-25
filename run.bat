@@ -5,8 +5,9 @@ setlocal enabledelayedexpansion
 set "PROJECT_DIR=%~dp0"
 set "VENV_PY=%PROJECT_DIR%.venv\Scripts\python.exe"
 set "REQUIREMENTS=%PROJECT_DIR%requirements.txt"
+set "CONFIG_FILE=%PROJECT_DIR%config.json"
+set "CONFIG_EXAMPLE=%PROJECT_DIR%config.example.json"
 set "ENV_FILE=%PROJECT_DIR%.env"
-set "ENV_EXAMPLE=%PROJECT_DIR%.env.example"
 set "MAIN=%PROJECT_DIR%main.py"
 set "DASHBOARD=%PROJECT_DIR%bot\dashboard.py"
 
@@ -49,30 +50,36 @@ if %errorlevel% neq 0 (
 )
 echo   Da cai dat xong thu vien.
 
-echo [3/4] Kiem tra tap tin cau hinh .env...
-if not exist "%ENV_FILE%" (
-    echo   Chua co .env, dang tao tu .env.example...
-    if exist "%ENV_EXAMPLE%" (
-        copy "%ENV_EXAMPLE%" "%ENV_FILE%" >nul
+echo [3/4] Kiem tra tap tin cau hinh config.json...
+if not exist "%CONFIG_FILE%" (
+    echo   Chua co config.json, dang tao tu config.example.json...
+    if exist "%CONFIG_EXAMPLE%" (
+        copy "%CONFIG_EXAMPLE%" "%CONFIG_FILE%" >nul
     )
-    echo [CANH BAO] File .env da duoc tao. Vui long sua tep de nhap TELEGRAM_BOT_TOKEN.
+    echo [CANH BAO] File config.json da duoc tao. Vui long sua de nhap telegram_bot_token.
 ) else (
-    echo   Da co .env.
+    echo   Da co config.json.
 )
 
-echo [4/4] Kiem tra bien bat buoc TELEGRAM_BOT_TOKEN...
-call :check_env_token
+REM Canh bao neu con file .env cu
+if exist "%ENV_FILE%" (
+    echo [CANH BAO] Con ton tai file .env cu - bo qua, bot doc cau hinh tu config.json.
+)
+
+echo [4/4] Kiem tra telegram_bot_token trong config.json...
+call "%VENV_PY%" -c "import json,sys; d=json.load(open(r'%CONFIG_FILE%',encoding='utf-8-sig')); t=d.get('telegram_bot_token',''); sys.exit(0 if t and t!='123456:ABC-DEF1234ghIkl-zyx57W2v1u123ew11' else 1)"
 if %errorlevel% neq 0 (
     echo.
-    echo [LOI] TELEGRAM_BOT_TOKEN chua duoc cau hinh dung trong .env
-    echo   Vui long mo tep .env va nhap token thuc tu @BotFather.
+    echo [LOI] telegram_bot_token chua duoc cau hinh trong config.json
+    echo   Vui long sua tep config.json va nhap token thuc tu @BotFather.
     echo.
     pause
     exit /b 1
 )
 echo   Token da kiem tra ok.
 
-call :check_llm_key
+REM Kiem tra SUMMARY_LLM_API_KEY (canh bao chi, khong dung dung)
+call "%VENV_PY%" -c "import json; d=json.load(open(r'%CONFIG_FILE%',encoding='utf-8-sig')); k=d.get('summary_llm_api_key',''); print('[CANH BAO] summary_llm_api_key trong - bot chay che do tom tat trich xuat (pypdf) de test.' if not k else '')"
 
 echo.
 echo   Lua chon chay:
@@ -129,27 +136,3 @@ goto end
 
 :end
 endlocal
-
-:check_env_token
-for /f "usebackq tokens=1,* delims==" %%a in ("%ENV_FILE%") do (
-    set "key=%%a"
-    set "val=%%b"
-    if "!key!"=="TELEGRAM_BOT_TOKEN" (
-        if not "!val!"=="" if not "!val!"=="123456:ABC-DEF1234ghIkl-zyx57W2v1u123ew11" (
-            exit /b 0
-        )
-    )
-)
-exit /b 1
-
-:check_llm_key
-for /f "usebackq tokens=1,* delims==" %%a in ("%ENV_FILE%") do (
-    set "key=%%a"
-    set "val=%%b"
-    if "!key!"=="SUMMARY_LLM_API_KEY" (
-        if "!val!"=="" (
-            echo [CANH BAO] SUMMARY_LLM_API_KEY trong - bot chay che do tom tat trich xuat (pypdf) de test.
-        )
-    )
-)
-exit /b 0

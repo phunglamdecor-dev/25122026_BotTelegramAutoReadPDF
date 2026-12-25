@@ -7,9 +7,13 @@ __pycache__/
 .venv/
 venv/
 
-# Environment files
+# Environment / config files (config.json may contain real token - ignore it)
 .env
 .env.local
+config.json
+
+# Example config is safe to commit
+!config.example.json
 
 # Temp files
 temp/*.pdf

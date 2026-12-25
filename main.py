@@ -14,7 +14,8 @@ from bot.handlers import handle_document, error_handler
 
 
 def build_application():
-    config_errors = config.validate_config()
+    cfg = config.load_config()
+    config_errors = config.validate_config(cfg)
     if config_errors:
         for err in config_errors:
             logger.error("Loi cau hinh: %s", err)
@@ -47,7 +48,7 @@ def main() -> None:
     application = build_application()
 
     if not config.SUMMARY_LLM_API_KEY:
-        logger.warning("SUMMARY_LLM_API_KEY trong - su dung che do tom tat trich xuất (pypdf) de test.")
+        logger.warning("SUMMARY_LLM_API_KEY trong - su dung che do tom tat trich xuat (pypdf) de test.")
 
     log_bot_start(
         token=config.TELEGRAM_BOT_TOKEN,

@@ -1,0 +1,12 @@
+{
+  "telegram_bot_token": "123456:ABC-DEF1234ghIkl-zyx57W2v1u123ew11",
+  "summary_llm_api_key": "",
+  "summary_llm_base_url": "https://api.openai.com/v1",
+  "summary_llm_model": "gpt-4o-mini",
+  "max_file_size_mb": 20,
+  "max_chunk_chars": 4000,
+  "temp_dir": "./temp",
+  "poll_interval": 1.0,
+  "request_timeout": 30,
+  "log_level": "INFO"
+}
