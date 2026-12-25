@@ -140,10 +140,15 @@ async def handle_document(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
         safe_name = html.escape(file_name)
         safe_label = html.escape(source_label)
 
+        # Trich xuat ngay dat hang tu text PDF (neu co) de hien thi o cau lenh phan hoi.
+        order_date = shopee_parser.extract_order_date(norm_text)
+
         # Uu tien dinh dang bang TikTok Shop neu co rows da tach cot;
         # neu rows trong giu nguyen co che phan hoi hien tai (raw text thô).
         if detection.source == "tiktok_shop" and detection.rows:
-            body = shopee_parser.format_tiktok_shop_message(detection.rows)
+            body = shopee_parser.format_tiktok_shop_message(
+                detection.rows, order_date=order_date
+            )
             body = html.escape(body)
         else:
             body = html.escape(norm_text) if norm_text else "(không có nội dung)"

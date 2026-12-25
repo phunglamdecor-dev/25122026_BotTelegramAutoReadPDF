@@ -58,28 +58,75 @@ def split_text_for_telegram(text: str, max_chars: int = 4000) -> list[str]:
     return [c for c in chunks if c]
 
 
-def format_tiktok_shop_message(rows: list[dict]) -> str:
+def format_tiktok_shop_message(rows: list[dict], order_date: str = "") -> str:
     """Format danh sach rows bang TikTok Shop thanh tin nhan phan hoi.
 
     Mau moi san pham:
-        {chi so}.
+        ng\u00e0y : <ngay dat hang>  (neu co)
+        s\u1ea3n ph\u1ea9m 1 :
         SKU : <sku>
         Q'ty : <qty>
+        s\u1ea3n ph\u1ea9m 2 :
+        ...
 
     Chuan hoa khoang trang trong SKU va Q'ty, giu nguyen ky tu dac biet (||).
     Neu rows trong tra ve chuoi rong.
+    Neu khong tim thay ngay dat hang thi trong sau dau ":".
     """
     if not rows:
         return ""
 
     lines: list[str] = []
+    lines.append("ng\u00e0y : %s" % order_date)
     for idx, row in enumerate(rows, start=1):
         sku = normalize_pdf_text(row.get("sku", "") or "")
         qty = (row.get("qty") or "").strip()
         if not qty:
             qty = "0"
-        lines.append(f"{idx}.")
-        lines.append(f"SKU : {sku}")
-        lines.append(f"Q'ty : {qty}")
+        lines.append("s\u1ea3n ph\u1ea9m %d :" % idx)
+        lines.append("SKU : %s" % sku)
+        lines.append("Q'ty : %s" % qty)
     return "\n".join(lines)
+
+
+def extract_order_date(text: str) -> str:
+    """Trich xuat ngay dat hang tu text PDF.
+
+    Tim nhan "Thoi gian dat hang:" va lay phan ngay sau no.
+    Ho tro dinh dang YYYY-MM-DD (lay den khoang trang) va DD/MM/YYYY.
+    Neu khong tim thay tra ve chuoi rong.
+    """
+    if not text:
+        return ""
+    import re
+
+    norm = normalize_pdf_text(text)
+    # Tim nhan "Thoi gian dat hang:" (khong dau de ro buoc voi text bi sac)
+    marker_variants = [
+        "Th\u1eddi gian \u0111\u1eb7t h\xe0ng:",
+        "Thoi gian dat hang:",
+        "Th\u1eddi gian \u0111\u1eb7t h\xe0ng",
+        "Thoi gian dat hang",
+    ]
+    norm_lower = norm.lower()
+    after = ""
+    for marker in marker_variants:
+        m = marker.lower()
+        idx = norm_lower.find(m)
+        if idx != -1:
+            after = norm[idx + len(m):]
+            break
+    if not after:
+        return ""
+    # Lay chuoi ngay dau tien xuat hien (YYYY-MM-DD hoac DD/MM/YYYY)
+    date_match = re.search(r"(\d{4}-\d{2}-\d{2}|\d{2}/\d{2}/\d{4})", after)
+    if date_match:
+        return date_match.group(1)
+    # Fallback: lay tu dau tien sau nhan
+    parts = after.split()
+    if parts:
+        candidate = parts[0].rstrip(":,;")
+        if re.search(r"\d", candidate):
+            return candidate
+    return ""
 
