@@ -135,7 +135,15 @@ async def handle_document(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
         detection = detect_product_table(local_path)
         source_label = get_source_label(detection.source)
 
-        # 5. Gui ten file + phan loai don + noi dung da chuan hoa (HTML escape an toan)
+        logger.info(
+            "DETECT_RESULT file=%s source=%s rows=%d headers=%s",
+            document.file_name,
+            detection.source,
+            len(detection.rows),
+            detection.headers,
+        )
+
+        # 5. Gui ten file + phan loai don + noi dung (HTML escape an toan)
         #    Neu la tiktok_shop va co rows da tach cot -> hien thi bang da tach
         #    Neu la unknown hoac rows trong -> fallback ve text phinh da chuan hoa
         file_name = document.file_name or "tep PDF"
