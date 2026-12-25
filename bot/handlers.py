@@ -139,7 +139,14 @@ async def handle_document(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
         file_name = document.file_name or "tep PDF"
         safe_name = html.escape(file_name)
         safe_label = html.escape(source_label)
-        body = html.escape(norm_text) if norm_text else "(khong co noi dung)"
+
+        # Uu tien dinh dang bang TikTok Shop neu co rows da tach cot;
+        # neu rows trong giu nguyen co che phan hoi hien tai (raw text thô).
+        if detection.source == "tiktok_shop" and detection.rows:
+            body = shopee_parser.format_tiktok_shop_message(detection.rows)
+            body = html.escape(body)
+        else:
+            body = html.escape(norm_text) if norm_text else "(không có nội dung)"
         caption = (
             f"📄 Tóm tắt tệp: <b>{safe_name}</b>\n"
             f"🏷 Phân loại đơn: <b>{safe_label}</b>\n\n{body}"

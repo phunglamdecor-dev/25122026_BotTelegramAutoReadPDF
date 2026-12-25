@@ -8,6 +8,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from bot.shopee_parser import (
     normalize_pdf_text,
     split_text_for_telegram,
+    format_tiktok_shop_message,
 )
 from bot.table_detector import (
     detect_shopee_spx_block,
@@ -469,6 +470,63 @@ def test_detect_tiktok_by_words_real_pdf():
     print("PASS: test_detect_tiktok_by_words_real_pdf")
 
 
+def test_format_tiktok_shop_message_single():
+    """Kiem tra format 1 san pham TikTok Shop: so thu tu, nhan SKU : va Q'ty :."""
+    rows = [
+        {"sku": "||15CC Ngang 4C- 1SAO", "qty": "1", "product_name": "Day 15 Chong Chong"}
+    ]
+    out = format_tiktok_shop_message(rows)
+    expected = (
+        "1.\nSKU : ||15CC Ngang 4C- 1SAO\nQ'ty : 1"
+    )
+    assert out == expected, f"Ket qua: {out!r}"
+    assert "SKU :" in out, f"Thieu nhan SKU : {out!r}"
+    assert "Q'ty :" in out, f"Thieu nhan Q'ty : {out!r}"
+    print("PASS: test_format_tiktok_shop_message_single")
+
+
+def test_format_tiktok_shop_message_multiple():
+    """Kiem tra format nhieu san pham: dung thu tu danh so va nhan."""
+    rows = [
+        {"sku": "SKU-001", "qty": "2"},
+        {"sku": "||15CC Ngang 4C- 1SAO", "qty": "1"},
+        {"sku": "SKU-003", "qty": "5"},
+    ]
+    out = format_tiktok_shop_message(rows)
+    lines = out.split("\n")
+    assert lines[0] == "1.", f"Dong 1 sai: {lines[0]!r}"
+    assert lines[1] == "SKU : SKU-001", f"Dong 2 sai: {lines[1]!r}"
+    assert lines[2] == "Q'ty : 2", f"Dong 3 sai: {lines[2]!r}"
+    assert lines[3] == "2.", f"Dong 4 sai: {lines[3]!r}"
+    assert lines[4] == "SKU : ||15CC Ngang 4C- 1SAO", f"Dong 5 sai: {lines[4]!r}"
+    assert lines[6] == "3.", f"Dong 7 sai: {lines[6]!r}"
+    # Thu tu danh so dung: 1, 2, 3
+    assert lines[0] == "1." and lines[3] == "2." and lines[6] == "3."
+    print("PASS: test_format_tiktok_shop_message_multiple")
+
+
+def test_format_tiktok_shop_message_empty_sku_and_qty():
+    """Kiem tra SKU rong hien trong, Q'ty rong fallback '0'."""
+    rows = [
+        {"sku": "", "qty": ""},
+        {"sku": "  ", "qty": None},
+    ]
+    out = format_tiktok_shop_message(rows)
+    lines = out.split("\n")
+    assert lines[1] == "SKU : ", f"SKU rong phai trong: {lines[1]!r}"
+    assert lines[2] == "Q'ty : 0", f"Q'ty rong phai fallback 0: {lines[2]!r}"
+    assert lines[4] == "SKU : ", f"SKU khoang trang phai trong: {lines[4]!r}"
+    assert lines[5] == "Q'ty : 0", f"Q'ty None phai fallback 0: {lines[5]!r}"
+    print("PASS: test_format_tiktok_shop_message_empty_sku_and_qty")
+
+
+def test_format_tiktok_shop_message_empty_rows():
+    """Kiem tra rows trong tra ve chuoi rong."""
+    assert format_tiktok_shop_message([]) == ""
+    assert format_tiktok_shop_message(None) == ""
+    print("PASS: test_format_tiktok_shop_message_empty_rows")
+
+
 if __name__ == "__main__":
     test_normalize_pdf_text_basic()
     test_normalize_pdf_text_newlines_and_tabs()
@@ -505,4 +563,8 @@ if __name__ == "__main__":
     test_detect_tiktok_by_words_found()
     test_detect_tiktok_by_words_not_found()
     test_detect_tiktok_by_words_real_pdf()
+    test_format_tiktok_shop_message_single()
+    test_format_tiktok_shop_message_multiple()
+    test_format_tiktok_shop_message_empty_sku_and_qty()
+    test_format_tiktok_shop_message_empty_rows()
     print("\nTat ca test da thuc hien thanh cong!")

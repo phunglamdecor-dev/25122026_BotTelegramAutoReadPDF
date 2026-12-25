@@ -56,3 +56,30 @@ def split_text_for_telegram(text: str, max_chars: int = 4000) -> list[str]:
         start = end
 
     return [c for c in chunks if c]
+
+
+def format_tiktok_shop_message(rows: list[dict]) -> str:
+    """Format danh sach rows bang TikTok Shop thanh tin nhan phan hoi.
+
+    Mau moi san pham:
+        {chi so}.
+        SKU : <sku>
+        Q'ty : <qty>
+
+    Chuan hoa khoang trang trong SKU va Q'ty, giu nguyen ky tu dac biet (||).
+    Neu rows trong tra ve chuoi rong.
+    """
+    if not rows:
+        return ""
+
+    lines: list[str] = []
+    for idx, row in enumerate(rows, start=1):
+        sku = normalize_pdf_text(row.get("sku", "") or "")
+        qty = (row.get("qty") or "").strip()
+        if not qty:
+            qty = "0"
+        lines.append(f"{idx}.")
+        lines.append(f"SKU : {sku}")
+        lines.append(f"Q'ty : {qty}")
+    return "\n".join(lines)
+
