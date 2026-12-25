@@ -148,7 +148,7 @@ def _words_by_y(page) -> list[dict]:
     """Trả về danh sách words từ pdfplumber page với tọa độ x0, x1, top, bottom."""
     words = []
     try:
-        page_words = page.extract_words() or []
+        page_words = page.extract_words(keep_blank_chars=False, use_text_flow=False) or []
     except Exception:
         return words
     for w in page_words:
@@ -185,88 +185,343 @@ def _group_words_by_yband(words: list[dict], y_tolerance: float = 3.0) -> list[l
     return bands
 
 
+# ============================================================================
+# TikTok Shop table detection (coordinate-based, no extract_tables() dependency)
+# ============================================================================
+
+_HEADER_KEYWORDS = {
+    "product_name": {"product", "tensanpham", "tensp", "sanpham"},
+    "name": {"name", "ten"},
+    "sku": {"sku", "ma", "m\u00e3"},
+    "seller": {"seller", "nguoiban", "ng\u01b0\u1eddi b\u00e1n"},
+    "qty": {"qty", "sl", "soluong", "s\u1ed1 l\u01b0\u1ee3ng"},
+}
+
+_STOP_MARKERS = ("qty total:", "order id:")
+
+
+def _word_type(text: str) -> str | None:
+    """Phân loại 1 từ header theo từ khóa (không dấu, hoa thường)."""
+    t = _strip_diacritics(text or "").lower().strip()
+    for key, kws in _HEADER_KEYWORDS.items():
+        if t in kws:
+            return key
+    return None
+
+
+def _same_line(a: dict, b: dict, y_tol: float = 6.0) -> bool:
+    return abs(a["top"] - b["top"]) <= y_tol
+
+
+def _span(w: dict) -> tuple[float, float]:
+    return (w["x0"], w["x1"])
+
+
+def _merge_span(words: list[dict]) -> tuple[float, float]:
+    return (min(w["x0"] for w in words), max(w["x1"] for w in words))
+
+
+def _identify_header_columns(header_words: list[dict]) -> list[dict]:
+    """Xác định các cột từ các từ header.
+
+    Hỗ trợ header bẻ 2 dòng (Product / Name). Ưu tiên ghép "Seller" + "SKU"
+    trước khi gán "SKU" đơn lẻ, tránh nhầm cột. Trả về danh sách dict
+    {key, span, label} sắp xếp theo x_center của span tăng dần.
+    """
+    classified: dict[str, list[dict]] = {k: [] for k in _HEADER_KEYWORDS}
+    for w in header_words:
+        key = _word_type(w["text"])
+        if key:
+            classified[key].append(w)
+
+    columns: list[dict] = []
+    used_sku: set[int] = set()
+
+    # Ưu tiên ghép "Seller" + "SKU" trước khi gán "SKU".
+    for s in classified["seller"]:
+        paired = False
+        for i, sk in enumerate(classified["sku"]):
+            if i in used_sku:
+                continue
+            if _same_line(s, sk) and sk["x0"] >= s["x1"] - 2.0:
+                columns.append(
+                    {
+                        "key": "seller_sku",
+                        "span": _merge_span([s, sk]),
+                        "label": "Seller SKU",
+                    }
+                )
+                used_sku.add(i)
+                paired = True
+                break
+        if not paired:
+            columns.append(
+                {"key": "seller_sku", "span": _span(s), "label": "Seller SKU"}
+            )
+
+    for i, sk in enumerate(classified["sku"]):
+        if i not in used_sku:
+            columns.append({"key": "sku", "span": _span(sk), "label": "SKU"})
+
+    pn_words = classified["product_name"] + classified["name"]
+    if pn_words:
+        columns.append(
+            {
+                "key": "product_name",
+                "span": _merge_span(pn_words),
+                "label": "Product Name",
+            }
+        )
+
+    for q in classified["qty"]:
+        columns.append({"key": "qty", "span": _span(q), "label": "Qty"})
+
+    columns.sort(key=lambda c: (c["span"][0] + c["span"][1]) / 2)
+    return columns
+
+
+def _compute_col_ranges(
+    columns: list[dict], page, header_bottom: float
+) -> list[tuple[float, float]]:
+    """Tính biên cột.
+
+    Ưu tiên dùng các đoạn đường kẻ ngang ngay dưới header (horizontal_edges /
+    lines) làm ranh giới cột; ngược lại dùng x0 của các cột header liền kề.
+    Cột đầu mở rộng về mép trái, cột cuối mở rộng tới mép phải.
+    """
+    page_width = getattr(page, "width", 0) or 0
+    segs: set[tuple[float, float]] = set()
+    for e in getattr(page, "horizontal_edges", None) or []:
+        if header_bottom - 2.0 <= e["top"] <= header_bottom + 6.0:
+            segs.add((round(e["x0"], 1), round(e["x1"], 1)))
+    for l in getattr(page, "lines", None) or []:
+        if abs(l["top"] - l["bottom"]) < 1.0 and header_bottom - 2.0 <= l[
+            "top"
+        ] <= header_bottom + 6.0:
+            segs.add((round(l["x0"], 1), round(l["x1"], 1)))
+
+    merged: list[list[float]] = []
+    for s0, s1 in sorted(segs):
+        if merged and s0 < merged[-1][1]:  # chỉ gộp khi chồng lấp thực sự
+            merged[-1][1] = max(merged[-1][1], s1)
+        else:
+            merged.append([s0, s1])
+    merged = [(round(a, 1), round(b, 1)) for a, b in merged]
+
+    n = len(columns)
+    ranges: list[tuple[float, float]] | None = None
+    if len(merged) == n:
+        ranges = list(merged)
+    elif len(merged) > n:
+        picked: list[tuple[float, float]] = []
+        for c in columns:
+            cmid = (c["span"][0] + c["span"][1]) / 2
+            best = min(merged, key=lambda s: abs((s[0] + s[1]) / 2 - cmid))
+            picked.append(best)
+        uniq = sorted(set(picked))
+        if len(uniq) == n:
+            ranges = list(uniq)
+    if ranges is None:
+        # Fallback: ranh giới theo x0 của các cột header liền kề
+        effective_width = page_width or max(c["span"][1] for c in columns)
+        starts = [c["span"][0] for c in columns]
+        ranges = [
+            (starts[i], starts[i + 1]) for i in range(n - 1)
+        ] + [(starts[-1], effective_width)]
+
+    # Cột đầu mở rộng về mép trái, cột cuối mở rộng tới mép phải.
+    if ranges:
+        left = min(c["span"][0] for c in columns)
+        right = max(page_width, max(c["span"][1] for c in columns))
+        ranges[0] = (min(left, ranges[0][0]), ranges[0][1])
+        ranges[-1] = (ranges[-1][0], max(right, ranges[-1][1]))
+    return ranges
+
+
+def _compute_y_bottom(
+    page, bands: list[list[dict]], header_band_idx: int, y_top: float, col_ranges: list[tuple[float, float]]
+) -> float:
+    """Xác định y_bottom: đường kẻ ngang đóng bảng hoặc mốc dừng chữ đầu tiên."""
+    table_width = (
+        (col_ranges[-1][1] - col_ranges[0][0]) if col_ranges else getattr(page, "width", 0)
+    )
+    y_bottom = float(getattr(page, "height", 0) or 0)
+    # Đường kẻ ngang rộng (khung dưới bảng) ngay dưới header.
+    for e in getattr(page, "horizontal_edges", None) or []:
+        if (
+            e["top"] > y_top + 1.0
+            and (e["x1"] - e["x0"]) >= 0.7 * table_width
+            and e["top"] < y_bottom
+        ):
+            y_bottom = e["top"]
+    for l in getattr(page, "lines", None) or []:
+        if (
+            abs(l["top"] - l["bottom"]) < 1.0
+            and l["top"] > y_top + 1.0
+            and (l["x1"] - l["x0"]) >= 0.7 * table_width
+            and l["top"] < y_bottom
+        ):
+            y_bottom = l["top"]
+    # Mốc dừng từ chữ: "Qty Total:", "Order ID:" chân trang.
+    for i in range(header_band_idx + 1, len(bands)):
+        band_text = " ".join(w["text"] for w in bands[i])
+        band_norm = _strip_diacritics(band_text.lower())
+        if any(m in band_norm for m in _STOP_MARKERS):
+            band_top = min(w["top"] for w in bands[i])
+            if band_top < y_bottom:
+                y_bottom = band_top
+            break
+    if y_bottom <= y_top:
+        y_bottom = max(w["bottom"] for w in [w for b in bands for w in b])
+    return y_bottom
+
+
+def _row_starts(
+    data_words: list[dict],
+    col_ranges: list[tuple[float, float]],
+    qty_key_idx: int | None,
+    col_keys: list[str],
+    y_top: float,
+    y_bottom: float,
+) -> list[float]:
+    """Lấy tọa độ y neo chia hàng (cột Qty, fallback đầu cột Product Name)."""
+    starts: set[float] = set()
+
+    def tops_of(col_idx: int | None) -> list[float]:
+        if col_idx is None:
+            return []
+        c0, c1 = col_ranges[col_idx]
+        found = []
+        for w in data_words:
+            xc = (w["x0"] + w["x1"]) / 2
+            if c0 <= xc <= c1:
+                found.append(w["top"])
+        return found
+
+    if qty_key_idx is not None:
+        starts.update(tops_of(qty_key_idx))
+    if not starts and "product_name" in col_keys:
+        pn_idx = col_keys.index("product_name")
+        starts.update(tops_of(pn_idx))
+    return sorted(t for t in starts if y_top <= t < y_bottom)
+
+
+def _assign_column(w: dict, col_ranges: list[tuple[float, float]], tol: float = 3.0) -> int | None:
+    """Gán 1 từ vào cột theo x_center (x0 với nới nhẹ làm dự phòng)."""
+    xc = (w["x0"] + w["x1"]) / 2.0
+    for i, (c0, c1) in enumerate(col_ranges):
+        if c0 <= xc <= c1:
+            return i
+    for i, (c0, c1) in enumerate(col_ranges):
+        if c0 - tol <= w["x0"] <= c1 + tol:
+            return i
+    return None
+
+
 def _detect_tiktok_by_words(
     page, page_idx: int
 ) -> DetectedProductTable | None:
-    """Cách 2: Tìm header TikTok Shop bằng tọa độ words trên cùng một vùng y.
+    """Cách 2: Tìm header TikTok Shop bằng tọa độ words (không cần extract_tables()).
 
-    Nếu tìm thấy dòng header chứa "Product Name", "SKU", "Seller SKU", "Qty"
-    trên cùng một y-band, chia cột theo x0..x1 của các từ header và gán rows
-    theo các dải y phía dưới.
+    - Dùng page.extract_words(keep_blank_chars=False, use_text_flow=False).
+    - Ghép từ cùng cụm theo dải top (±5pt) để nhận diện Product Name, SKU,
+      Seller SKU, Qty (hỗ trợ cụm tách 2 dòng "Product"/"Name"; ưu tiên ghép
+      "Seller" + "SKU" trước khi gán "SKU").
+    - Sắp xếp header theo x_center tăng dần, tính biên cột bằng midpoint giữa
+      các cột liền kề (hoặc đoạn đường kẻ ngang dưới header khi có).
+    - Khoanh ROI [y_top, y_bottom], phân dải hàng theo đường kẻ ngang /
+      tọa độ cột Qty, gán ô và nối nội bộ không trộn cột.
+    - Kiểm tra hợp lệ: tối thiểu 3/4 header, ít nhất 1 Qty dạng số.
     """
     words = _words_by_y(page)
     if not words:
         return None
 
-    bands = _group_words_by_yband(words, y_tolerance=4.0)
+    bands = _group_words_by_yband(words, y_tolerance=5.0)
 
-    header_band: list[dict] | None = None
-    header_text = ""
-    for band in bands:
-        band_text = " ".join(w["text"] for w in band)
-        band_norm = _strip_diacritics(band_text.lower())
-        if (
-            "product name" in band_norm
-            and "sku" in band_norm
-            and "qty" in band_norm
-        ):
-            header_band = band
-            header_text = band_text
+    # ---- Tìm band header (chứa qty và ít nhất một từ định danh cột) ----
+    header_band_idx: int | None = None
+    for i, band in enumerate(bands):
+        types = {_word_type(w["text"]) for w in band if _word_type(w["text"])}
+        if "qty" in types and types & {
+            "product_name",
+            "name",
+            "sku",
+            "seller",
+        }:
+            header_band_idx = i
             break
-
-    if header_band is None:
+    if header_band_idx is None:
         return None
 
-    # Sắp xếp header band theo x0 để xác định ranh giới cột
-    header_sorted = sorted(header_band, key=lambda w: w["x0"])
-    col_boundaries: list[tuple[float, float]] = []
-    for w in header_sorted:
-        col_boundaries.append((w["x0"], w["x1"]))
+    # Hỗ trợ header bẻ 2 dòng: gom band kế tiếp nếu cách nhau <=6pt và có từ header.
+    header_words = list(bands[header_band_idx])
+    if header_band_idx + 1 < len(bands):
+        nxt = bands[header_band_idx + 1]
+        gap = min(w["top"] for w in nxt) - max(w["bottom"] for w in bands[header_band_idx])
+        if 0 <= gap <= 6.0 and any(_word_type(w["text"]) for w in nxt):
+            header_words.extend(nxt)
 
-    # Xác định tên cột từ header band
-    headers = [w["text"] for w in header_sorted]
+    columns = _identify_header_columns(header_words)
+    col_keys = [c["key"] for c in columns]
+    required = {"product_name", "sku", "seller_sku", "qty"}
+    matched = sum(1 for k in required if k in col_keys)
+    if "product_name" not in col_keys or "qty" not in col_keys or matched < 3:
+        return None
 
-    # Thu thập rows từ các dải y phía dưới header_band
-    header_top = max(w["bottom"] for w in header_band)
+    header_bottom = max(w["bottom"] for w in header_words)
+    col_ranges = _compute_col_ranges(columns, page, header_bottom)
+
+    qty_key_idx = col_keys.index("qty") if "qty" in col_keys else None
+
+    # ---- Vùng dữ liệu [y_top, y_bottom] ----
+    y_top = header_bottom + 3.0
+    y_bottom = _compute_y_bottom(page, bands, header_band_idx, y_top, col_ranges)
+
+    data_words = [w for w in words if y_top <= w["top"] < y_bottom]
+    if not data_words:
+        return None
+
+    # ---- Phân dải hàng và gán ô ----
+    starts = _row_starts(data_words, col_ranges, qty_key_idx, col_keys, y_top, y_bottom)
+    if not starts:
+        starts = [y_top]
+    edges = starts + [y_bottom]
+
     rows: list[dict] = []
-    for band in bands:
-        band_top = min(w["top"] for w in band)
-        if band_top <= header_top:
-            continue  # bỏ qua header và các dải trên/trùng header
-        band_text = " ".join(w["text"] for w in band)
-        band_norm = _strip_diacritics(band_text.lower())
-        # Bỏ qua nếu là mốc dừng Shopee/SPX
-        if any(
-            _strip_diacritics(m.lower()) in band_norm for m in SHOPEE_END_MARKERS
-        ):
+    for i in range(len(starts)):
+        b0, b1 = edges[i], edges[i + 1]
+        row_words = [w for w in data_words if b0 - 1.0 <= w["top"] < b1]
+        if not row_words:
             continue
-        # Phân bổ từng từ vào cột theo x0
-        row_values: list[str] = [""] * len(col_boundaries)
-        band_sorted = sorted(band, key=lambda w: w["x0"])
-        for w in band_sorted:
-            wx0 = w["x0"]
-            # Tìm cột chứa x0 của từ
-            for ci, (c0, c1) in enumerate(col_boundaries):
-                if c0 <= wx0 < c1 or (ci == len(col_boundaries) - 1 and wx0 >= c0):
-                    if row_values[ci]:
-                        row_values[ci] += " " + w["text"]
-                    else:
-                        row_values[ci] = w["text"]
-                    break
-        # Chuẩn hóa từng ô
-        row_dict: dict = {}
-        for ci, h in enumerate(headers):
-            row_dict[h] = _norm_cell(row_values[ci]) if ci < len(row_values) else ""
-        if any(v.strip() for v in row_dict.values()):
-            rows.append(row_dict)
+        cells: dict[int, list[dict]] = {ci: [] for ci in range(len(columns))}
+        for w in row_words:
+            ci = _assign_column(w, col_ranges)
+            if ci is not None:
+                cells[ci].append(w)
+        row: dict = {}
+        for ci, key in enumerate(col_keys):
+            cell_words = sorted(cells[ci], key=lambda w: (round(w["top"], 1), w["x0"]))
+            row[key] = _norm_cell(" ".join(w["text"] for w in cell_words))
+        if any(v.strip() for v in row.values()):
+            rows.append(row)
 
+    # ---- Kiểm tra hợp lệ ----
     if not rows:
-        # Có header nhưng không có row dữ liệu -> vẫn trả về nếu có header TikTok
-        rows = []
+        return None
+    if qty_key_idx is not None:
+        has_numeric_qty = any(
+            row["qty"].strip()
+            and row["qty"].strip().replace(".", "", 1).isdigit()
+            for row in rows
+        )
+        if not has_numeric_qty:
+            return None
 
-    raw_section = header_text + "\n" + "\n".join(
-        " | ".join(row.get(h, "") for h in headers) for row in rows
-    )
+    headers = list(col_keys)
+    lines = [" | ".join(headers)]
+    lines.extend(" | ".join(row.get(h, "") for h in headers) for row in rows)
+    raw_section = "\n".join(lines)
     return DetectedProductTable(
         source="tiktok_shop",
         page=page_idx,

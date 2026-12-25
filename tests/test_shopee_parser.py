@@ -12,6 +12,7 @@ from bot.shopee_parser import (
 from bot.table_detector import (
     detect_shopee_spx_block,
     detect_product_table,
+    detect_tiktok_shop_tables,
     _norm_cell,
     _looks_like_tiktok_header,
     _clean_table_rows,
@@ -389,7 +390,7 @@ class _MockPage:
         self._words = words
         self.page_number = page_number
 
-    def extract_words(self):
+    def extract_words(self, *args, **kwargs):
         return self._words
 
     def extract_text(self):
@@ -430,6 +431,44 @@ def test_detect_tiktok_by_words_not_found():
     print("PASS: test_detect_tiktok_by_words_not_found")
 
 
+PDF_TIKTOK_CASE = os.path.join(
+    os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+    '[C@ce6d6711790923634943.pdf',
+)
+
+
+def test_detect_tiktok_by_words_real_pdf():
+    """Kiem tra cai thuc te '[C@ce6d6711790923634943.pdf' (Order ID ...148).
+
+    Bang ngang chi co duong ke ngang, khong duong ke doc, header bẻ 2 dong
+    (Product / Name), Seller SKU trong bang trong, 1 san pham.
+    """
+    if not os.path.exists(PDF_TIKTOK_CASE):
+        print("SKIP: khong tim thay file %s" % PDF_TIKTOK_CASE)
+        return
+    results = detect_tiktok_shop_tables(PDF_TIKTOK_CASE)
+    result = None
+    for r in results:
+        if r.page == 0:
+            result = r
+            break
+    assert result is not None, "Phai phat hien bang TikTok Shop trang 0"
+    assert result.source == "tiktok_shop", f"Source sai: {result.source}"
+    assert len(result.rows) == 1, f"Phai co 1 hang, nhan duoc {len(result.rows)}"
+    row = result.rows[0]
+    assert row["product_name"] == (
+        "D\u00e2y 15 Chong Ch\u00f3ng C\u1edd \u0110\u1ecf Sao V\u00e0ng "
+        "[Treo Ngang 5m] Trang Tr\u00ed C\u1eeda Ra V\u00e0o, Qu\u1ea7y H\u00e0ng L\u1ec5 2/9 - Phamdecor"
+    ), f"product_name sai: {row['product_name']!r}"
+    assert row["sku"] == "||15CC Ngang 4C- 1SAO", f"sku sai: {row['sku']!r}"
+    assert row["seller_sku"] == "", f"seller_sku phai rong: {row['seller_sku']!r}"
+    assert row["qty"] == "1", f"qty sai: {row['qty']!r}"
+    # Khong tro chu giua cac cot
+    assert "||15CC" not in row["product_name"], "sku bi tro vao product_name"
+    assert "Phamdecor" not in row["sku"], "product_name bi tro vao sku"
+    print("PASS: test_detect_tiktok_by_words_real_pdf")
+
+
 if __name__ == "__main__":
     test_normalize_pdf_text_basic()
     test_normalize_pdf_text_newlines_and_tabs()
@@ -465,4 +504,5 @@ if __name__ == "__main__":
     test_group_words_by_yband_empty()
     test_detect_tiktok_by_words_found()
     test_detect_tiktok_by_words_not_found()
+    test_detect_tiktok_by_words_real_pdf()
     print("\nTat ca test da thuc hien thanh cong!")
