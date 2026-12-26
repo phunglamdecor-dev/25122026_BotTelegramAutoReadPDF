@@ -25,11 +25,59 @@ from ui.config_manager import AppConfig  # noqa: E402
 MAIN_SCRIPT = APP_ROOT / "main.py"
 LOCKFILE = APP_ROOT / ".bot_run.lock"
 
+_PROCESS_QUERY_LIMITED_INFORMATION = 0x00001000
+_STILL_ACTIVE = 259
+
+_kernel32 = None
+if sys.platform == "win32":
+    import ctypes
+    from ctypes import wintypes
+
+    _kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    _kernel32.OpenProcess.argtypes = [
+        wintypes.DWORD,
+        wintypes.BOOL,
+        wintypes.DWORD,
+    ]
+    _kernel32.OpenProcess.restype = wintypes.HANDLE
+    _kernel32.GetExitCodeProcess.argtypes = [
+        wintypes.HANDLE,
+        ctypes.POINTER(wintypes.DWORD),
+    ]
+    _kernel32.GetExitCodeProcess.restype = wintypes.BOOL
+    _kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+    _kernel32.CloseHandle.restype = wintypes.BOOL
+
 
 def _is_process_alive(pid: int) -> bool:
-    """Kiem tra tien trinh co dang chay khong (cross-platform)."""
+    """Kiem tra tien trinh co dang chay khong.
+
+    Tren Windows KHONG dung os.kill(pid, 0) (gay OSError [WinError 87]).
+    Dung OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION) + GetExitCodeProcess,
+    kiem tra STILL_ACTIVE (259), dong handle bang CloseHandle.
+    Toan bo boi try/except de khong bao giay vung ngoai le.
+    """
     try:
+        if pid is None or pid <= 0:
+            return False
+        if _kernel32 is not None:
+            handle = _kernel32.OpenProcess(
+                _PROCESS_QUERY_LIMITED_INFORMATION, False, pid
+            )
+            if not handle:
+                return False
+            try:
+                exit_code = wintypes.DWORD(0)
+                if not _kernel32.GetExitCodeProcess(
+                    handle, ctypes.byref(exit_code)
+                ):
+                    return False
+                return exit_code.value == _STILL_ACTIVE
+            finally:
+                _kernel32.CloseHandle(handle)
+        # Fallback (phi Windows)
         os.kill(pid, 0)
+        return True
     except ProcessLookupError:
         return False
     except PermissionError:
@@ -37,7 +85,8 @@ def _is_process_alive(pid: int) -> bool:
         return True
     except OSError:
         return False
-    return True
+    except Exception:
+        return False
 
 
 def _read_lockfile_pid() -> Optional[int]:

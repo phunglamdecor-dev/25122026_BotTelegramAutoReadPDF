@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-from PySide6.QtCore import QObject, Signal
-from PySide6.QtGui import QAction, QIcon
+from PySide6.QtCore import QObject, Qt, Signal
+from PySide6.QtGui import QAction, QColor, QIcon, QPainter, QPixmap
 from PySide6.QtWidgets import QApplication, QMenu, QSystemTrayIcon
 
 from ui.autostart import is_autostart_enabled, enable_autostart, disable_autostart
@@ -37,7 +37,7 @@ class TrayManager(QObject):
             return
 
         self.tray = QSystemTrayIcon(self.parent())
-        self.tray.setIcon(self.parent().windowIcon() if self.parent() else QIcon())
+        self.tray.setIcon(self._make_app_icon())
 
         self._menu = QMenu(self.parent())
 
@@ -88,6 +88,33 @@ class TrayManager(QObject):
         self.tray.setContextMenu(self._menu)
         self.tray.activated.connect(self._on_tray_activated)
         self.tray.show()
+
+    def _make_app_icon(self) -> QIcon:
+        """Tra ve QIcon luon hop le: windowIcon cua parent neu co, nguoc lai ve dong.
+        Dam bao khong bao gio goi setVisible(True) voi icon trong, tranh canh bao
+        'QSystemTrayIcon::setVisible: No Icon set'."""
+        parent = self.parent()
+        if parent is not None:
+            icon = parent.windowIcon()
+            if not icon.isNull():
+                return icon
+
+        # Fallback: ve icon dong bang QPainter neu thieu file icon
+        pixmap = QPixmap(32, 32)
+        pixmap.fill(Qt.transparent)
+        painter = QPainter(pixmap)
+        painter.setRenderHint(QPainter.Antialiasing)
+        painter.setBrush(QColor("#2e7d32"))
+        painter.setPen(Qt.NoPen)
+        painter.drawRoundedRect(2, 2, 28, 28, 6, 6)
+        painter.setPen(QColor("#ffffff"))
+        font = painter.font()
+        font.setPointSize(18)
+        font.setBold(True)
+        painter.setFont(font)
+        painter.drawText(pixmap.rect(), Qt.AlignCenter, "B")
+        painter.end()
+        return QIcon(pixmap)
 
     def _on_tray_activated(self, reason: QSystemTrayIcon.ActivationReason) -> None:
         if reason == QSystemTrayIcon.ActivationReason.DoubleClick:
