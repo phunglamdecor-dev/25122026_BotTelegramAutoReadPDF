@@ -157,10 +157,12 @@ def extract_order_date(text: str) -> str:
 
 
 def extract_shopee_order_date(text: str) -> str:
-    """Trich xuat ngay dat hang tu text PDF Shopee/SPX.
+    """Trich xuat ngay dat hang strict sau "Ngay dat hang:".
 
-    Tim nhan "Ngay dat hang:" va lay ngay dinh dang DD-MM-YYYY,
-    chuyen ve DD/MM/YYYY. Neu khong tim thay tra ve chuoi rong.
+    Dung regex bat gia tri ngay ngay sau "Ngay dat hang:" (ho tro
+    DD-MM-YYYY, DD/MM/YYYY, YYYY-MM-DD), bo qua phan gio neu co.
+    Chuan hoa ve DD/MM/YYYY. Khong fallback lay nham cac moc so/gio khac
+    ngoai cum "Ngay dat hang:". Neu khong tim thay tra ve chuoi rong.
     """
     if not text:
         return ""
@@ -170,15 +172,22 @@ def extract_shopee_order_date(text: str) -> str:
     idx = norm_lower.find(marker)
     if idx == -1:
         return ""
+    # Chi quet trong phan phai sau "Ngay dat hang:", khong fallback ra khac.
     after = norm[idx + len(marker):]
-    date_match = re.search(r"(\d{2})-(\d{2})-(\d{4})", after)
-    if date_match:
-        return "%s/%s/%s" % (
-            date_match.group(1),
-            date_match.group(2),
-            date_match.group(3),
-        )
-    return ""
+    # Bat ngay ngay sau marker: DD-MM-YYYY / DD/MM/YYYY / YYYY-MM-DD / YYYY/MM/DD.
+    # Khong bat phan gio (chi bat khoang ngay, dung khoang trang/ket thuc chuoi).
+    m = re.search(
+        r"(\d{2})([-/])(\d{2})\2(\d{4})|(\d{4})([-/])(\d{2})\6(\d{2})", after
+    )
+    if not m:
+        return ""
+    if m.group(1) is not None:
+        # DD-DD-YYYY / DD/MM/YYYY
+        d, mo, y = m.group(1), m.group(3), m.group(4)
+    else:
+        # YYYY-MM-DD / YYYY/MM/DD
+        y, mo, d = m.group(5), m.group(7), m.group(8)
+    return "%s/%s/%s" % (d, mo, y)
 
 
 def format_shopee_message(

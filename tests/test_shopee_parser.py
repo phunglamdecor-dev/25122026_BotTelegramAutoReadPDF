@@ -314,6 +314,32 @@ def test_extract_shopee_order_date_ddmmyyyy():
     print("PASS: test_extract_shopee_order_date_ddmmyyyy")
 
 
+def test_extract_shopee_order_date_slash():
+    """Kiem tra ho tro DD/MM/YYYY va YYYY-MM-DD."""
+    assert extract_shopee_order_date("Ngay dat hang: 25/12/2026") == "25/12/2026"
+    assert extract_shopee_order_date("Ngay dat hang: 2026-12-25") == "25/12/2026"
+    assert extract_shopee_order_date("Ngay dat hang: 2026/12/25") == "25/12/2026"
+    print("PASS: test_extract_shopee_order_date_slash")
+
+
+def test_extract_shopee_order_date_skip_time():
+    """Kiem tra bo qua phan gio neu co ngay sau "Ngay dat hang:"."""
+    text = "Ngay dat hang: 25-12-2026 20:35"
+    assert extract_shopee_order_date(text) == "25/12/2026", extract_shopee_order_date(text)
+    print("PASS: test_extract_shopee_order_date_skip_time")
+
+
+def test_extract_shopee_order_date_strict_marker_only():
+    """Kiem tra KHONG fallback lay nham moc so/gio ngoai cum "Ngay dat hang:"."""
+    # Co so/gio o khac nhung khong co "Ngay dat hang:" -> tra ve rong
+    assert extract_shopee_order_date("Giao luc 20:35 Ngay 25-12-2026") == ""
+    assert extract_shopee_order_date("Don hang so 261225TB3ANP5K") == ""
+    # Co "Ngay dat hang:" ma khong co ngay hop le sau no -> tra ve rong
+    assert extract_shopee_order_date("Ngay dat hang:") == ""
+    assert extract_shopee_order_date("Ngay dat hang: abc xyz") == ""
+    print("PASS: test_extract_shopee_order_date_strict_marker_only")
+
+
 def test_extract_shopee_order_date_not_found():
     """Kiem tra tra ve chuoi rong neu khong co ngay dat hang."""
     assert extract_shopee_order_date("Khong co ngay nao") == ""
@@ -1079,6 +1105,9 @@ if __name__ == "__main__":
     test_parse_shopee_products_fallback_no_pipe()
     test_parse_shopee_products_no_block()
     test_extract_shopee_order_date_ddmmyyyy()
+    test_extract_shopee_order_date_slash()
+    test_extract_shopee_order_date_skip_time()
+    test_extract_shopee_order_date_strict_marker_only()
     test_extract_shopee_order_date_not_found()
     test_format_shopee_message_single()
     test_format_shopee_message_multiple()
