@@ -340,6 +340,32 @@ def test_extract_shopee_order_date_strict_marker_only():
     print("PASS: test_extract_shopee_order_date_strict_marker_only")
 
 
+def test_extract_shopee_order_date_261224Q4D8N3DH():
+    """Kiem tra don '261224Q4D8N3DH': 'Ngay dat hang: 24-12-2026' -> '24/12/2026',
+    khong di nham '14:03' hay 'HN-21-32- SSMP-N'."""
+    text = (
+        "Ma van don: 261224Q4D8N3DH\n"
+        "Noi dung hang\n"
+        "1. San pham A ||SPA-001, SL: 1\n"
+        "Ngay dat hang: 24-12-2026 14:03\n"
+        "HN-21-32- SSMP-N\n"
+    )
+    assert extract_shopee_order_date(text) == "24/12/2026", extract_shopee_order_date(text)
+    print("PASS: test_extract_shopee_order_date_261224Q4D8N3DH")
+
+
+def test_extract_shopee_order_date_261225TB3ANP5K():
+    """Kiem tra don '261225TB3ANP5K': 'Ngay dat hang: 25-12-2026' -> '25/12/2026'."""
+    text = (
+        "Ma van don: 261225TB3ANP5K\n"
+        "Noi dung hang\n"
+        "1. San pham B ||SPB-002, SL: 5\n"
+        "Ngay dat hang: 25-12-2026\n"
+    )
+    assert extract_shopee_order_date(text) == "25/12/2026", extract_shopee_order_date(text)
+    print("PASS: test_extract_shopee_order_date_261225TB3ANP5K")
+
+
 def test_extract_shopee_order_date_not_found():
     """Kiem tra tra ve chuoi rong neu khong co ngay dat hang."""
     assert extract_shopee_order_date("Khong co ngay nao") == ""
@@ -1108,6 +1134,8 @@ if __name__ == "__main__":
     test_extract_shopee_order_date_slash()
     test_extract_shopee_order_date_skip_time()
     test_extract_shopee_order_date_strict_marker_only()
+    test_extract_shopee_order_date_261224Q4D8N3DH()
+    test_extract_shopee_order_date_261225TB3ANP5K()
     test_extract_shopee_order_date_not_found()
     test_format_shopee_message_single()
     test_format_shopee_message_multiple()
