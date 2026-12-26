@@ -30,9 +30,15 @@ def test_ui_desktop_app_importable():
 def test_ui_config_manager():
     """Kiểm tra AppConfig import và đọc/ghi cấu hình."""
     from ui.config_manager import AppConfig  # noqa: F401
-    config = AppConfig()
+    import tempfile, os
+    # Dùng config tạm để kiểm tra giá trị mặc định (không bị ảnh hưởng bởi config.json thật)
+    tmp = tempfile.NamedTemporaryFile(suffix=".json", delete=False, mode="w", encoding="utf-8")
+    tmp.write("{}")
+    tmp.close()
+    config = AppConfig(tmp.name)
     assert config.get("dry_run") is True
     assert config.is_configured is False
+    os.unlink(tmp.name)
     print("PASS: test_ui_config_manager")
 
 
