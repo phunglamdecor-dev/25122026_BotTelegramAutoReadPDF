@@ -379,7 +379,7 @@ def test_extract_shopee_order_date_not_found():
 # ============================================================================
 
 def test_format_shopee_message_single():
-    """Kiem tra format 1 san pham Shopee: the <b> ngay, 'San Pham 1 :', thu nghich."""
+    """Kiem tra format 1 san pham Shopee: the <b> ngay, '<b>\u25ca S\u1ea3n Ph\u1ea9m 1 :</b>', thu nghich."""
     products = [
         {"ten_san_pham": "||3 D\u00e2y Kim Tuy\u1eb9n 2m", "so_luong": "1"}
     ]
@@ -387,11 +387,11 @@ def test_format_shopee_message_single():
     lines = out.split("\n")
     assert lines[0] == "<b>Ng\u00e0y : 25/12/2026</b>", f"Dong ngay sai: {lines[0]!r}"
     assert lines[1] == "", f"Dong 2 phai trong: {lines[1]!r}"
-    assert lines[2] == "<b>S\u1ea3n Ph\u1ea9m 1 :</b>", f"Dong 3 sai: {lines[2]!r}"
+    assert lines[2] == "<b>\u25ca S\u1ea3n Ph\u1ea9m 1 :</b>", f"Dong 3 sai: {lines[2]!r}"
     assert lines[3] == "        T\u00ean S\u1ea3n Ph\u1ea9m :  ||3 D\u00e2y Kim Tuy\u1eb9n 2m", f"Dong 4 sai: {lines[3]!r}"
     assert lines[4] == "        S\u1ed1 L\u01b0\u1ee3ng : 1", f"Dong 5 sai: {lines[4]!r}"
     assert "<b>Ng\u00e0y :" in out, f"Thieu the <b> ngay: {out!r}"
-    assert "<b>S\u1ea3n Ph\u1ea9m 1 :</b>" in out, f"Thieu the <b> san pham: {out!r}"
+    assert "<b>\u25ca S\u1ea3n Ph\u1ea9m 1 :</b>" in out, f"Thieu the <b> san pham: {out!r}"
     print("PASS: test_format_shopee_message_single")
 
 
@@ -405,15 +405,15 @@ def test_format_shopee_message_multiple():
     lines = out.split("\n")
     assert lines[0] == "<b>Ng\u00e0y : 02/10/2026</b>", f"Dong ngay sai: {lines[0]!r}"
     assert lines[1] == "", f"Dong 2 phai trong: {lines[1]!r}"
-    assert lines[2] == "<b>S\u1ea3n Ph\u1ea9m 1 :</b>", f"Dong 3 sai: {lines[2]!r}"
+    assert lines[2] == "<b>\u25ca S\u1ea3n Ph\u1ea9m 1 :</b>", f"Dong 3 sai: {lines[2]!r}"
     assert lines[3] == "        T\u00ean S\u1ea3n Ph\u1ea9m :  ||SPA-001", f"Dong 4 sai: {lines[3]!r}"
     assert lines[4] == "        S\u1ed1 L\u01b0\u1ee3ng : 3", f"Dong 5 sai: {lines[4]!r}"
-    assert lines[5] == "<b>S\u1ea3n Ph\u1ea9m 2 :</b>", f"Dong 6 sai: {lines[5]!r}"
+    assert lines[5] == "<b>\u25ca S\u1ea3n Ph\u1ea9m 2 :</b>", f"Dong 6 sai: {lines[5]!r}"
     assert lines[6] == "        T\u00ean S\u1ea3n Ph\u1ea9m :  ||SPB-002", f"Dong 7 sai: {lines[6]!r}"
     assert lines[7] == "        S\u1ed1 L\u01b0\u1ee3ng : 5", f"Dong 8 sai: {lines[7]!r}"
     # Thu tu dung va 2 san pham khong bi ghi de
-    assert lines[2] == "<b>S\u1ea3n Ph\u1ea9m 1 :</b>"
-    assert lines[5] == "<b>S\u1ea3n Ph\u1ea9m 2 :</b>"
+    assert lines[2] == "<b>\u25ca S\u1ea3n Ph\u1ea9m 1 :</b>"
+    assert lines[5] == "<b>\u25ca S\u1ea3n Ph\u1ea9m 2 :</b>"
     assert lines[3] != lines[6], "2 ten san pham phai khac nhau"
     print("PASS: test_format_shopee_message_multiple")
 
@@ -434,7 +434,7 @@ def test_format_shopee_message_escape_html():
     assert "&lt;b&gt;SP&lt;/b&gt; &amp; &lt;i&gt;X&lt;/i&gt;" in out, f"Chua escape HTML: {out!r}"
     # The <b> the hien cua formatter phai van con nguyen van (khong bi escape lan 2)
     assert out.startswith("<b>Ng\u00e0y :"), f"Dau dau phai la the <b>: {out!r}"
-    assert "<b>S\u1ea3n Ph\u1ea9m 1 :</b>" in out, f"Thieu the <b> san pham: {out!r}"
+    assert "<b>\u25ca S\u1ea3n Ph\u1ea9m 1 :</b>" in out, f"Thieu the <b> san pham: {out!r}"
     print("PASS: test_format_shopee_message_escape_html")
 
 
@@ -471,7 +471,7 @@ def test_detect_and_format_shopee_message():
     lines = out.split("\n")
     assert lines[0] == "<b>Ng\u00e0y : 25/12/2026</b>", f"Dong 1 sai: {lines[0]!r}"
     assert lines[1] == "", f"Dong 2 phai trong: {lines[1]!r}"
-    assert lines[2] == "<b>S\u1ea3n Ph\u1ea9m 1 :</b>", f"Dong 3 sai: {lines[2]!r}"
+    assert lines[2] == "<b>\u25ca S\u1ea3n Ph\u1ea9m 1 :</b>", f"Dong 3 sai: {lines[2]!r}"
     assert lines[3] == "        T\u00ean S\u1ea3n Ph\u1ea9m :  ||3 D\u00e2y Kim Tuy\u1eb9n 2m", f"Dong 4 sai: {lines[3]!r}"
     assert lines[4] == "        S\u1ed1 L\u01b0\u1ee3ng : 1", f"Dong 5 sai: {lines[4]!r}"
     print("PASS: test_detect_and_format_shopee_message")
@@ -726,7 +726,7 @@ def test_detect_tiktok_by_words_real_pdf():
 
 
 def test_format_tiktok_shop_message_single():
-    """Kiem tra format 1 san pham: the <b> ngay DD/MM/YYYY, 'Sản Phẩm 1 :', thu nghich SKU/Q'ty."""
+    """Kiem tra format 1 san pham: the <b> ngay DD/MM/YYYY, '<b>\u25ca S\u1ea3n Ph\u1ea9m 1 :</b>', thu nghich SKU/Q'ty."""
     rows = [
         {"sku": "||15CC Ngang 4C- 1SAO", "qty": "1", "product_name": "Day 15 Chong Chong"}
     ]
@@ -734,18 +734,18 @@ def test_format_tiktok_shop_message_single():
     lines = out.split("\n")
     assert lines[0] == "<b>Ng\u00e0y : 25/12/2026</b>", f"Dong ngay sai: {lines[0]!r}"
     assert lines[1] == "", f"Dong 2 phai trong: {lines[1]!r}"
-    assert lines[2] == "<b>S\u1ea3n Ph\u1ea9m 1 :</b>", f"Dong 3 sai: {lines[2]!r}"
+    assert lines[2] == "<b>\u25ca S\u1ea3n Ph\u1ea9m 1 :</b>", f"Dong 3 sai: {lines[2]!r}"
     assert lines[3] == "        SKU : ||15CC Ngang 4C- 1SAO", f"Dong 4 sai: {lines[3]!r}"
     assert lines[4] == "        Q'ty : 1", f"Dong 5 sai: {lines[4]!r}"
     assert "<b>Ng\u00e0y :" in out, f"Thieu the <b> ngay: {out!r}"
-    assert "<b>S\u1ea3n Ph\u1ea9m 1 :</b>" in out, f"Thieu the <b> san pham: {out!r}"
+    assert "<b>\u25ca S\u1ea3n Ph\u1ea9m 1 :</b>" in out, f"Thieu the <b> san pham: {out!r}"
     assert "SKU :" in out, f"Thieu nhan SKU : {out!r}"
     assert "Q'ty :" in out, f"Thieu nhan Q'ty : {out!r}"
     print("PASS: test_format_tiktok_shop_message_single")
 
 
 def test_format_tiktok_shop_message_multiple():
-    """Kiem tra format nhieu san pham: '<b>Sản Phẩm N :</b>', ngay, trong."""
+    """Kiem tra format nhieu san pham: '<b>\u25ca S\u1ea3n Ph\u1ea9m N :</b>', ngay, trong."""
     rows = [
         {"sku": "SKU-001", "qty": "2"},
         {"sku": "||15CC Ngang 4C- 1SAO", "qty": "1"},
@@ -755,17 +755,17 @@ def test_format_tiktok_shop_message_multiple():
     lines = out.split("\n")
     assert lines[0] == "<b>Ng\u00e0y : 02/10/2026</b>", f"Dong ngay sai: {lines[0]!r}"
     assert lines[1] == "", f"Dong 2 phai trong: {lines[1]!r}"
-    assert lines[2] == "<b>S\u1ea3n Ph\u1ea9m 1 :</b>", f"Dong 3 sai: {lines[2]!r}"
+    assert lines[2] == "<b>\u25ca S\u1ea3n Ph\u1ea9m 1 :</b>", f"Dong 3 sai: {lines[2]!r}"
     assert lines[3] == "        SKU : SKU-001", f"Dong 4 sai: {lines[3]!r}"
     assert lines[4] == "        Q'ty : 2", f"Dong 5 sai: {lines[4]!r}"
-    assert lines[5] == "<b>S\u1ea3n Ph\u1ea9m 2 :</b>", f"Dong 6 sai: {lines[5]!r}"
+    assert lines[5] == "<b>\u25ca S\u1ea3n Ph\u1ea9m 2 :</b>", f"Dong 6 sai: {lines[5]!r}"
     assert lines[6] == "        SKU : ||15CC Ngang 4C- 1SAO", f"Dong 7 sai: {lines[6]!r}"
     assert lines[7] == "        Q'ty : 1", f"Dong 8 sai: {lines[7]!r}"
-    assert lines[8] == "<b>S\u1ea3n Ph\u1ea9m 3 :</b>", f"Dong 9 sai: {lines[8]!r}"
+    assert lines[8] == "<b>\u25ca S\u1ea3n Ph\u1ea9m 3 :</b>", f"Dong 9 sai: {lines[8]!r}"
     # Thu tu dung: San Pham 1, 2, 3 (khong bi ghi de)
-    assert lines[2] == "<b>S\u1ea3n Ph\u1ea9m 1 :</b>"
-    assert lines[5] == "<b>S\u1ea3n Ph\u1ea9m 2 :</b>"
-    assert lines[8] == "<b>S\u1ea3n Ph\u1ea9m 3 :</b>"
+    assert lines[2] == "<b>\u25ca S\u1ea3n Ph\u1ea9m 1 :</b>"
+    assert lines[5] == "<b>\u25ca S\u1ea3n Ph\u1ea9m 2 :</b>"
+    assert lines[8] == "<b>\u25ca S\u1ea3n Ph\u1ea9m 3 :</b>"
     # 2 SKU phai khac nhau
     assert lines[6] != lines[3], "2 SKU phai khac nhau"
     print("PASS: test_format_tiktok_shop_message_multiple")
@@ -781,10 +781,10 @@ def test_format_tiktok_shop_message_empty_sku_and_qty():
     lines = out.split("\n")
     assert lines[0] == "<b>Ng\u00e0y : 25/12/2026</b>", f"Dong ngay sai: {lines[0]!r}"
     assert lines[1] == "", f"Dong 2 phai trong: {lines[1]!r}"
-    assert lines[2] == "<b>S\u1ea3n Ph\u1ea9m 1 :</b>", f"Dong 3 sai: {lines[2]!r}"
+    assert lines[2] == "<b>\u25ca S\u1ea3n Ph\u1ea9m 1 :</b>", f"Dong 3 sai: {lines[2]!r}"
     assert lines[3] == "        SKU : ", f"SKU rong phai trong: {lines[3]!r}"
     assert lines[4] == "        Q'ty : 0", f"Q'ty rong phai fallback 0: {lines[4]!r}"
-    assert lines[5] == "<b>S\u1ea3n Ph\u1ea9m 2 :</b>", f"Dong 5 sai: {lines[5]!r}"
+    assert lines[5] == "<b>\u25ca S\u1ea3n Ph\u1ea9m 2 :</b>", f"Dong 5 sai: {lines[5]!r}"
     assert lines[6] == "        SKU : ", f"SKU khoang trang phai trong: {lines[6]!r}"
     assert lines[7] == "        Q'ty : 0", f"Q'ty None phai fallback 0: {lines[7]!r}"
     print("PASS: test_format_tiktok_shop_message_empty_sku_and_qty")
@@ -804,7 +804,7 @@ def test_format_tiktok_shop_message_no_date():
     lines = out.split("\n")
     assert lines[0] == "<b>Ng\u00e0y : </b>", f"Dong ngay rong sai: {lines[0]!r}"
     assert lines[1] == "", f"Dong 2 phai trong: {lines[1]!r}"
-    assert lines[2] == "<b>S\u1ea3n Ph\u1ea9m 1 :</b>", f"Dong 3 sai: {lines[2]!r}"
+    assert lines[2] == "<b>\u25ca S\u1ea3n Ph\u1ea9m 1 :</b>", f"Dong 3 sai: {lines[2]!r}"
     print("PASS: test_format_tiktok_shop_message_no_date")
 
 
@@ -1059,10 +1059,10 @@ def test_detect_product_table_multi_page_formatter():
     lines = out.split("\n")
     assert lines[0] == "<b>Ng\u00e0y : 25/12/2026</b>", f"Dong 1 sai: {lines[0]!r}"
     assert lines[1] == "", f"Dong 2 phai trong: {lines[1]!r}"
-    assert lines[2] == "<b>S\u1ea3n Ph\u1ea9m 1 :</b>", f"Dong 3 sai: {lines[2]!r}"
+    assert lines[2] == "<b>\u25ca S\u1ea3n Ph\u1ea9m 1 :</b>", f"Dong 3 sai: {lines[2]!r}"
     assert lines[3].startswith("        SKU : ||"), f"Dong 4 sai: {lines[3]!r}"
     assert lines[4] == "        Q'ty : 1", f"Dong 5 sai: {lines[4]!r}"
-    assert lines[5] == "<b>S\u1ea3n Ph\u1ea9m 2 :</b>", f"Dong 6 sai: {lines[5]!r}"
+    assert lines[5] == "<b>\u25ca S\u1ea3n Ph\u1ea9m 2 :</b>", f"Dong 6 sai: {lines[5]!r}"
     assert lines[6].startswith("        SKU : ||"), f"Dong 7 sai: {lines[6]!r}"
     assert lines[7] == "        Q'ty : 1", f"Dong 8 sai: {lines[7]!r}"
     # 2 SKU phai khac nhau (khong bi ghi de)

@@ -80,10 +80,10 @@ def format_tiktok_shop_message(rows: list[dict], order_date: str = "") -> str:
     Mau:
         <b>Ng\u00e0y : <ngay dat hang (DD/MM/YYYY)></b>
 
-        <b>S\u1ea3n Ph\u1ea9m 1 :</b>
+        <b>\u25ca S\u1ea3n Ph\u1ea9m 1 :</b>
                 SKU : <sku (da escape HTML)>
                 Q'ty : <qty (da escape HTML)>
-        <b>S\u1ea3n Ph\u1ea9m 2 :</b>
+        <b>\u25ca S\u1ea3n Ph\u1ea9m 2 :</b>
                 ...
 
     Chuan hoa khoang trang trong SKU va Q'ty, giu nguyen ky tu dac biet (||).
@@ -106,7 +106,7 @@ def format_tiktok_shop_message(rows: list[dict], order_date: str = "") -> str:
         qty = html.escape((row.get("qty") or "").strip(), quote=False)
         if not qty:
             qty = "0"
-        lines.append("<b>S\u1ea3n Ph\u1ea9m %d :</b>" % idx)
+        lines.append("<b>\u25ca S\u1ea3n Ph\u1ea9m %d :</b>" % idx)
         lines.append("        SKU : %s" % sku)
         lines.append("        Q'ty : %s" % qty)
     return "\n".join(lines)
@@ -216,10 +216,10 @@ def format_shopee_message(
     Mau:
         <b>Ng\u00e0y : <ngay dat hang (DD/MM/YYYY)></b>
 
-        <b>S\u1ea3n Ph\u1ea9m 1 :</b>
+        <b>\u25ca S\u1ea3n Ph\u1ea9m 1 :</b>
                 T\u00ean S\u1ea3n Ph\u1ea9m :  <ten (da escape HTML, giu ||)>
                  So Luong : <so luong (da escape HTML)>
-        <b>S\u1ea3n Ph\u1ea9m 2 :</b>
+        <b>\u25ca S\u1ea3n Ph\u1ea9m 2 :</b>
                 ...
 
     Moi san pham co ten_san_pham va so_luong. Giu nguyen ky tu dac biet (||).
@@ -240,7 +240,7 @@ def format_shopee_message(
             normalize_pdf_text(p.get("ten_san_pham", "") or ""), quote=False
         )
         sl = html.escape((p.get("so_luong") or "").strip(), quote=False)
-        lines.append("<b>S\u1ea3n Ph\u1ea9m %d :</b>" % idx)
+        lines.append("<b>\u25ca S\u1ea3n Ph\u1ea9m %d :</b>" % idx)
         lines.append("        T\u00ean S\u1ea3n Ph\u1ea9m :  %s" % ten)
         lines.append("        S\u1ed1 L\u01b0\u1ee3ng : %s" % sl)
     return "\n".join(lines)
