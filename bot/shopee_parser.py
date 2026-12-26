@@ -1,6 +1,7 @@
 import html
 import logging
 import re
+import unicodedata
 
 logger = logging.getLogger(__name__)
 
@@ -34,6 +35,19 @@ def normalize_pdf_text(text: str) -> str:
     text = re.sub(r"\s+", " ", text)
 
     return text.strip()
+
+
+def _strip_diacritics(text: str) -> str:
+    """Loai dau tieng Viet de so sanh khong phan biet dau.
+
+    Bo sung thay the "đ"/"Đ" (ky tu khong phan tach duoc bang NFKD) thanh
+    "d"/"D" de khop voi marker khong dau (vd "ngay dat hang:").
+    """
+    if not text:
+        return ""
+    text = text.replace("\u0111", "d").replace("\u0110", "D")
+    nfkd = unicodedata.normalize("NFKD", text)
+    return "".join(c for c in nfkd if not unicodedata.combining(c))
 
 
 def split_text_for_telegram(text: str, max_chars: int = 4000) -> list[str]:
@@ -159,21 +173,25 @@ def extract_order_date(text: str) -> str:
 def extract_shopee_order_date(text: str) -> str:
     """Trich xuat ngay dat hang strict sau "Ngay dat hang:".
 
-    Dung regex bat gia tri ngay ngay sau "Ngay dat hang:" (ho tro
-    DD-MM-YYYY, DD/MM/YYYY, YYYY-MM-DD), bo qua phan gio neu co.
-    Chuan hoa ve DD/MM/YYYY. Khong fallback lay nham cac moc so/gio khac
-    ngoai cum "Ngay dat hang:". Neu khong tim thay tra ve chuoi rong.
+    Tim kiem khong phan biet dau (vd "Ngay dat hang:" khop voi
+    "Ng\u00e0y \u0111\u1ea1t h\u00e0ng:"). Dung regex bat gia tri ngay ngay
+    sau cum marker (ho tro DD-MM-YYYY, DD/MM/YYYY, YYYY-MM-DD), bo qua
+    phan gio neu co. Chuan hoa ve DD/MM/YYYY. Khong fallback lay nham cac
+    moc so/gio khac ngoai cum "Ngay dat hang:". Neu khong tim thay tra ve
+    chuoi rong.
     """
     if not text:
         return ""
     norm = normalize_pdf_text(text)
-    norm_lower = norm.lower()
+    # Tim kiem marker khong dau de ro buoc voi text co dau (Ngay dat hang:).
+    norm_for_search = _strip_diacritics(norm).lower()
     marker = "ngay dat hang:"
-    idx = norm_lower.find(marker)
+    idx = norm_for_search.find(marker)
     if idx == -1:
         return ""
     # Chi quet trong phan phai sau "Ngay dat hang:", khong fallback ra khac.
-    after = norm[idx + len(marker):]
+    # Dua tren norm_for_search (so dau/dau dau khong anh thay regex ngay).
+    after = norm_for_search[idx + len(marker):]
     # Bat ngay ngay sau marker: DD-MM-YYYY / DD/MM/YYYY / YYYY-MM-DD / YYYY/MM/DD.
     # Khong bat phan gio (chi bat khoang ngay, dung khoang trang/ket thuc chuoi).
     m = re.search(
