@@ -1,11 +1,17 @@
 """Ứng dụng desktop PySide6 vận hành và kiểm thử bot đọc PDF.
 
 Thiết kế 3 vùng:
-  1. Thanh trên (Top Bar): tiêu đề + badge Config + trạng thái/diều khiển Bot +
-     nút Cài đặt Bot + checkbox dry_run + nút Gửi thử.
-  2. Vùng chính (QSplitter 2 cột): trái = hàng đợi PDF (kéo-thả, bảng item),
-     phải = 3 tab Preview / Raw HTML / Raw Text + Copy HTML / Xuất CSV/JSON.
-  3. Ngăn Log thu gọn ở đáy (Collapsible Console).
+  1. Thanh trên (Top Bar): 2 hàng responsive + elide an toàn:
+     - Hàng trái: icon + tiêu đề + badge Config + trạng thái Bot (chấm xanh) +
+       nút Tắt Bot / Restart.
+     - Hàng phải: nút Cài đặt Bot (Ctrl+,), checkbox ngắn gọn Dry-run,
+       nút Gửi thử lên Telegram.
+     - Hàng 2: dòng trạng thái ngắn gọn (lbl_status).
+  2. Vùng chính (QSplitter 2 cột): trái = card kéo-thả + bảng hàng đợi +
+      dòng tổng kết; phải = 3 tab + nút hành động thẳng hàng.
+  3. Ngăn Log thu gọn ở đáy (Collapsible Console): mặc định thu gọn, chỉ
+      hiện dòng tóm tắt (timestamp + sự kiện); traceback dài gom thành 1
+      dòng tóm tắt kèm nút Xem chi tiết; tự động mask token/secret.
 
 Không sửa core parser/ROI/đa trang/regex/format HTML Telegram.
 Không in/log/hiển thị/lưu plaintext token/secret.
@@ -17,8 +23,10 @@ import csv
 import html
 import json
 import os
+import re
 import sys
 import traceback
+from datetime import datetime
 from pathlib import Path
 from typing import Optional
 
@@ -47,8 +55,6 @@ from PySide6.QtWidgets import (
     QHeaderView,
     QLabel,
     QLineEdit,
-    QListWidget,
-    QListWidgetItem,
     QMainWindow,
     QMessageBox,
     QPushButton,
@@ -60,6 +66,7 @@ from PySide6.QtWidgets import (
     QToolButton,
     QVBoxLayout,
     QWidget,
+    QSizePolicy,
 )
 
 # Thêm thư mục gốc của app vào sys.path để import bot.*. khi chạy từ ui/
@@ -96,6 +103,36 @@ COLOR_BORDER = "#e0e0e0"
 COLOR_TEXT_PRIMARY = "#212121"
 COLOR_TEXT_SECONDARY = "#757575"
 COLOR_SELECTION = "#bbdefb"
+
+# Regex mask token Telegram: <so dien thoai>:<chuoi ky tu>
+TOKEN_RE = re.compile(r"\b\d{8,10}:[A-Za-z0-9_-]{6,}\b")
+
+
+def _mask_token_value(token: str) -> str:
+    """Mask một token: giu nguyen 4 ky tu dau va 4 ky tu cuoi."""
+    token = (token or "").strip()
+    if not token:
+        return ""
+    if len(token) <= 8:
+        return "••••"
+    return token[:4] + "…" + token[-4:]
+
+
+def mask_secrets(text: str, config_token: str = "") -> str:
+    """Mask token/bot secret trong chuoi log (khong luu plaintext)."""
+    if not text:
+        return text
+    if config_token:
+        text = text.replace(config_token, _mask_token_value(config_token))
+
+    def _repl(match: re.Match[str]) -> str:
+        return _mask_token_value(match.group(0))
+
+    return TOKEN_RE.sub(_repl, text)
+
+
+def _now_str() -> str:
+    return datetime.now().strftime("%H:%M:%S")
 
 
 class BotSettingsDialog(QDialog):
@@ -224,7 +261,8 @@ class DesktopApp(QMainWindow):
         self._selected_result: Optional[ParseResult] = None
         self._worker: Optional[QThread] = None
         self.bot_runner: Optional[BotRunner] = None
-        self._console_expanded = True
+        self._console_expanded = False  # Mac dinh: thu gop console
+        self._tracebacks: list[str] = []  # Luu traceback chi tiet da mask
 
         # Tray manager
         self.tray = TrayManager(self)
@@ -262,7 +300,7 @@ class DesktopApp(QMainWindow):
         root.setContentsMargins(0, 0, 0, 0)
         root.setSpacing(0)
 
-        # === VÙNG 1: THANH TRÊN ===
+        # === VÙNG 1: THANH TRÊN (2 hàng responsive) ===
         root.addWidget(self._build_top_bar())
 
         # === VÙNG 2: CHÍNH (QSplitter 2 cột) ===
@@ -274,7 +312,7 @@ class DesktopApp(QMainWindow):
         splitter.setStretchFactor(1, 2)
         root.addWidget(splitter, stretch=1)
 
-        # === VÙNG 3: NGẮN LOG ĐÁY (Collapsible) ===
+        # === VÙNG 3: NGẮN LOG ĐÁY (Collapsible, mac dinh an) ===
         root.addWidget(self._build_console())
 
     def _build_top_bar(self) -> QWidget:
@@ -283,75 +321,107 @@ class DesktopApp(QMainWindow):
         bar.setStyleSheet(
             "QFrame#topBar { background: #ffffff; border-bottom: 1px solid #e0e0e0; }"
         )
-        bar.setFixedHeight(64)
-        layout = QHBoxLayout(bar)
-        layout.setContentsMargins(16, 8, 16, 8)
-        layout.setSpacing(12)
+        bar.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
 
-        # Tiêu đề app
-        title = QLabel("🤖 Bot Telegram Auto Read PDF")
+        lay = QVBoxLayout(bar)
+        lay.setContentsMargins(12, 8, 12, 8)
+        lay.setSpacing(8)
+
+        # ---------- Hàng 1: nhóm trái | stretch | nhóm phải ----------
+        row1 = QHBoxLayout()
+        row1.setSpacing(10)
+
+        # Nhóm trái: icon + tieu danh + badge config + trang thai bot + dieu khien
+        grp_left = QHBoxLayout()
+        grp_left.setSpacing(8)
+
+        lbl_icon = QLabel("🤖")
+        lbl_icon.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Preferred)
+
+        title = QLabel(APP_TITLE)
         title.setStyleSheet(
             "font-size: 15px; font-weight: bold; color: #212121;"
         )
-        layout.addWidget(title)
+        title.setWordWrap(False)
+        title.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
 
-        # Badge config
         self.lbl_config_badge = QLabel("Config: Thiếu")
         self.lbl_config_badge.setStyleSheet(
             "color: #c62828; font-size: 12px; font-weight: bold;"
         )
-        layout.addWidget(self.lbl_config_badge)
+        self.lbl_config_badge.setWordWrap(False)
 
-        layout.addSpacing(8)
-        layout.addWidget(self._make_separator())
+        self.lbl_bot_status = QLabel("⚫ Bot: --")
+        self.lbl_bot_status.setStyleSheet(
+            "color: #757575; font-size: 12px; font-weight: bold;"
+        )
+        self.lbl_bot_status.setWordWrap(False)
+        self.lbl_bot_status.setMinimumWidth(150)
 
-        # Trạng thái Bot + điều khiển
         self.btn_bot_toggle = QPushButton("Bật Bot")
         self.btn_bot_toggle.setObjectName("botToggle")
         self.btn_bot_toggle.setCheckable(True)
         self.btn_bot_toggle.clicked.connect(self._toggle_bot)
         self.btn_bot_toggle.setEnabled(False)
+        self.btn_bot_toggle.setMinimumWidth(90)
 
         self.btn_bot_restart = QPushButton("Restart")
         self.btn_bot_restart.clicked.connect(self._restart_bot)
         self.btn_bot_restart.setEnabled(False)
+        self.btn_bot_restart.setMinimumWidth(75)
 
-        self.lbl_bot_status = QLabel("Bot: --")
-        self.lbl_bot_status.setStyleSheet("color: #757575; font-size: 12px;")
+        grp_left.addWidget(lbl_icon)
+        grp_left.addWidget(title)
+        grp_left.addWidget(self.lbl_config_badge)
+        grp_left.addSpacing(8)
+        grp_left.addWidget(self._make_separator())
+        grp_left.addWidget(self.lbl_bot_status)
+        grp_left.addWidget(self.btn_bot_toggle)
+        grp_left.addWidget(self.btn_bot_restart)
+        row1.addLayout(grp_left)
 
-        layout.addWidget(self.lbl_bot_status)
-        layout.addWidget(self.btn_bot_toggle)
-        layout.addWidget(self.btn_bot_restart)
+        row1.addStretch(1)
 
-        layout.addSpacing(8)
-        layout.addWidget(self._make_separator())
+        # Nhóm phải: cài đặt + dry-run + gui thu
+        grp_right = QHBoxLayout()
+        grp_right.setSpacing(10)
 
-        # Cài đặt Bot
         self.btn_settings = QPushButton("Cài đặt Bot (Ctrl+,)")
         self.btn_settings.setObjectName("settingsBtn")
         self.btn_settings.clicked.connect(self._open_settings_dialog)
-        layout.addWidget(self.btn_settings)
+        self.btn_settings.setMinimumWidth(170)
 
-        layout.addSpacing(8)
-        layout.addWidget(self._make_separator())
-
-        # Checkbox dry_run
-        self.chk_dry_run = QCheckBox("Chế độ thử (dry_run) – không gửi thật")
+        self.chk_dry_run = QCheckBox("Dry-run")
+        self.chk_dry_run.setToolTip("Chế độ thử – không gửi thật lên Telegram")
         self.chk_dry_run.setChecked(self.dry_run)
         self.chk_dry_run.stateChanged.connect(self._on_dry_run_changed)
-        layout.addWidget(self.chk_dry_run)
 
-        layout.addSpacing(8)
-        layout.addWidget(self._make_separator())
-
-        # Nút gửi thử
         self.btn_send = QPushButton("Gửi thử lên Telegram")
         self.btn_send.setObjectName("sendBtn")
         self.btn_send.clicked.connect(self._send_to_telegram)
         self.btn_send.setEnabled(False)
-        layout.addWidget(self.btn_send)
+        self.btn_send.setMinimumWidth(130)
 
-        layout.addStretch(1)
+        grp_right.addWidget(self.btn_settings)
+        grp_right.addWidget(self.chk_dry_run)
+        grp_right.addWidget(self.btn_send)
+        row1.addLayout(grp_right)
+
+        lay.addLayout(row1)
+
+        # ---------- Hàng 2: dòng trạng thái ngan gon ----------
+        row2 = QHBoxLayout()
+        row2.setSpacing(8)
+        self.lbl_status = QLabel("Sẵn sàng")
+        self.lbl_status.setStyleSheet(
+            "color: #757575; font-size: 12px;"
+        )
+        self.lbl_status.setWordWrap(False)
+        self.lbl_status.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
+        row2.addWidget(self.lbl_status)
+        row2.addStretch(1)
+        lay.addLayout(row2)
+
         return bar
 
     def _make_separator(self) -> QFrame:
@@ -368,18 +438,39 @@ class DesktopApp(QMainWindow):
         layout.setContentsMargins(12, 12, 12, 12)
         layout.setSpacing(8)
 
-        # Thanh công cụ cột trái
-        ctrl = QHBoxLayout()
+        # === Card kéo-thả gọn (tren cung) ===
+        card = QFrame()
+        card.setObjectName("dropCard")
+        card.setStyleSheet(
+            "QFrame#dropCard { "
+            "background: #fafafa; border: 1px solid #e0e0e0; border-radius: 8px; "
+            "}"
+        )
+        card.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+        card_lay = QHBoxLayout(card)
+        card_lay.setContentsMargins(14, 12, 14, 12)
+        card_lay.setSpacing(10)
+
+        self.lbl_drop_hint = QLabel("📎 Kéo thả file PDF vào đây hoặc chọn file bên dưới")
+        self.lbl_drop_hint.setStyleSheet("color: #757575; font-size: 12px;")
+        self.lbl_drop_hint.setWordWrap(False)
+        self.lbl_drop_hint.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
+
         self.btn_select = QPushButton("+ Chọn file PDF…")
         self.btn_select.clicked.connect(self._select_files)
+        self.btn_select.setMinimumWidth(150)
+
         self.btn_clear = QPushButton("Xóa danh sách")
         self.btn_clear.clicked.connect(self._clear_list)
-        ctrl.addWidget(self.btn_select)
-        ctrl.addWidget(self.btn_clear)
-        ctrl.addStretch(1)
-        layout.addLayout(ctrl)
+        self.btn_clear.setMinimumWidth(110)
 
-        # Bảng hàng đợi
+        card_lay.addWidget(self.lbl_drop_hint)
+        card_lay.addStretch(1)
+        card_lay.addWidget(self.btn_select)
+        card_lay.addWidget(self.btn_clear)
+        layout.addWidget(card)
+
+        # === Bang hang doi ===
         self.list_files = QTableWidget(0, 5)
         self.list_files.setHorizontalHeaderLabels(
             ["Tệp PDF", "Phân loại", "Ngày", "Sản phẩm", "Trạng thái"]
@@ -398,7 +489,7 @@ class DesktopApp(QMainWindow):
         self.list_files.itemSelectionChanged.connect(self._on_item_changed)
         layout.addWidget(self.list_files, stretch=1)
 
-        # Dòng tổng kết
+        # Dong tong ket
         self.lbl_queue_summary = QLabel("Tổng cộng: 0 | Đã xử lý: 0 | Đã gửi: 0")
         self.lbl_queue_summary.setStyleSheet(
             "color: #757575; font-size: 12px; font-weight: bold;"
@@ -416,11 +507,19 @@ class DesktopApp(QMainWindow):
 
         self.tabs = QTabWidget()
         self.tabs.setTabPosition(QTabWidget.North)
+        self.tabs.setStyleSheet(
+            "QTabWidget::pane { border: 1px solid #e0e0e0; border-top: none; background: #ffffff; }"
+            "QTabBar::tab { padding: 6px 14px; border: 1px solid #e0e0e0; border-bottom: none; background: #f5f5f5; }"
+            "QTabBar::tab:selected { background: #ffffff; border-bottom: 1px solid #ffffff; }"
+        )
 
         self.txt_preview = QTextEdit()
         self.txt_preview.setReadOnly(True)
         self.txt_preview.setPlaceholderText(
             "Chọn 1 file để xem preview tin nhắn Telegram"
+        )
+        self.txt_preview.setStyleSheet(
+            "QTextEdit { padding: 10px; border: none; background: #ffffff; }"
         )
         self.tabs.addTab(self.txt_preview, "Preview")
 
@@ -429,6 +528,9 @@ class DesktopApp(QMainWindow):
         self.txt_raw_html.setPlaceholderText(
             "Mã HTML gốc chuẩn bị gửi lên Telegram"
         )
+        self.txt_raw_html.setStyleSheet(
+            "QTextEdit { padding: 10px; border: none; background: #ffffff; }"
+        )
         self.tabs.addTab(self.txt_raw_html, "Raw HTML")
 
         self.txt_raw_text = QTextEdit()
@@ -436,17 +538,27 @@ class DesktopApp(QMainWindow):
         self.txt_raw_text.setPlaceholderText(
             "Văn bản thô trích xuất từ PDF (debug)"
         )
+        self.txt_raw_text.setStyleSheet(
+            "QTextEdit { padding: 10px; border: none; background: #ffffff; }"
+        )
         self.tabs.addTab(self.txt_raw_text, "Raw Text")
 
         self.tabs.setEnabled(False)
         layout.addWidget(self.tabs, stretch=1)
 
-        # Nút hành động
+        # Nut hanh dong (thang hang, can chinh thang hang)
         btn_row = QHBoxLayout()
+        btn_row.setContentsMargins(0, 4, 0, 0)
+        btn_row.setSpacing(10)
+
         self.btn_copy_html = QPushButton("Copy HTML")
         self.btn_copy_html.clicked.connect(self._copy_html)
+        self.btn_copy_html.setMinimumWidth(100)
+
         self.btn_export = QPushButton("Xuất CSV/JSON…")
         self.btn_export.clicked.connect(self._export_summary)
+        self.btn_export.setMinimumWidth(130)
+
         btn_row.addWidget(self.btn_copy_html)
         btn_row.addStretch(1)
         btn_row.addWidget(self.btn_export)
@@ -455,7 +567,7 @@ class DesktopApp(QMainWindow):
         return container
 
     def _build_console(self) -> QWidget:
-        """Ngăn log thu gọn ở đáy."""
+        """Ngan log thu golin o day: mac dinh an, chi hien dong tom tat."""
         container = QFrame()
         container.setObjectName("consoleFrame")
         container.setStyleSheet(
@@ -465,31 +577,116 @@ class DesktopApp(QMainWindow):
         layout.setContentsMargins(12, 8, 12, 8)
         layout.setSpacing(6)
 
-        # Header collapsible
+        # Header collapsible + nut dieu khien
         header = QHBoxLayout()
+        header.setSpacing(8)
+
         self.btn_console_toggle = QToolButton()
         self.btn_console_toggle.setCheckable(True)
-        self.btn_console_toggle.setChecked(True)
-        self.btn_console_toggle.setText("▼ Nhật ký hệ thống (Console Logs)")
-        self.btn_console_toggle.setToolTip("Thu gọn/mở rộng nhật ký")
+        self.btn_console_toggle.setChecked(False)  # Mac dinh: thu golin
+        self.btn_console_toggle.setText("▶ Nhật ký hệ thống (Console Logs)")
+        self.btn_console_toggle.setToolTip("Thu golin/mo rong nhat ky")
         self.btn_console_toggle.clicked.connect(self._toggle_console)
         header.addWidget(self.btn_console_toggle)
+
+        self.btn_console_detail = QPushButton("Xem chi tiết")
+        self.btn_console_detail.setEnabled(False)
+        self.btn_console_detail.setVisible(False)
+        self.btn_console_detail.setMinimumWidth(90)
+        self.btn_console_detail.clicked.connect(self._show_console_detail)
+        header.addWidget(self.btn_console_detail)
+
+        self.btn_console_clear = QPushButton("Xóa")
+        self.btn_console_clear.setMinimumWidth(60)
+        self.btn_console_clear.clicked.connect(self._clear_console)
+        header.addWidget(self.btn_console_clear)
+
         header.addStretch(1)
         layout.addLayout(header)
 
         self.txt_console = QTextEdit()
         self.txt_console.setReadOnly(True)
-        self.txt_console.setMaximumHeight(140)
-        self.txt_console.setPlaceholderText("Nhật ký sẽ hiển thị ở đây…")
+        self.txt_console.setMaximumHeight(160)
+        self.txt_console.setPlaceholderText("Nhat ky se hien thi o day…")
         self.txt_console.setStyleSheet(
             "background: #1e1e1e; color: #d4d4d4; font-family: 'Consolas', 'Monospace'; font-size: 11px;"
         )
+        self.txt_console.setVisible(False)  # Mac dinh an (thu golin)
         layout.addWidget(self.txt_console)
 
         return container
 
     # ------------------------------------------------------------------
-    # Kéo thả
+    # Console log: tom tat ngan gon, mask token, xem chi tiet traceback
+    # ------------------------------------------------------------------
+    def _append_log(self, line: str) -> None:
+        """Them dong log vao console (tom tat, mask token)."""
+        config_token = self.config.get("telegram_bot_token", "") or ""
+        line = mask_secrets(line, config_token)
+
+        is_traceback = ("Traceback" in line) or line.count("\n") > 1
+        if is_traceback:
+            full = line.strip()
+            self._tracebacks.append(full)
+            first = full.splitlines()[0] if full else "Loi"
+            short = first[:140]
+            display = f"[{_now_str()}] Loi: {short}  (bam 'Xem chi tiet' de xem duoi day)"
+            self.btn_console_detail.setEnabled(True)
+            self.btn_console_detail.setVisible(True)
+        else:
+            # Chi hien thi tom tat ngan gon, cat neu qua dai
+            single = " ".join(line.split())
+            if len(single) > 160:
+                single = single[:157] + "..."
+            display = f"[{_now_str()}] {single}"
+
+        self.txt_console.append(display)
+        self.txt_console.moveCursor(QTextCursor.End)
+
+    def _clear_console(self) -> None:
+        self.txt_console.clear()
+        self._tracebacks.clear()
+        self.btn_console_detail.setEnabled(False)
+        self.btn_console_detail.setVisible(False)
+
+    def _show_console_detail(self) -> None:
+        if not self._tracebacks:
+            return
+        dlg = QDialog(self)
+        dlg.setWindowTitle("Chi tiet loi (da mat token)")
+        dlg.setMinimumSize(700, 400)
+        lay = QVBoxLayout(dlg)
+        txt = QTextEdit()
+        txt.setReadOnly(True)
+        txt.setPlainText("\n".join(self._tracebacks))
+        txt.setStyleSheet(
+            "background: #1e1e1e; color: #d4d4d4; font-family: 'Consolas', 'Monospace'; font-size: 11px;"
+        )
+        lay.addWidget(txt, stretch=1)
+        btns = QHBoxLayout()
+        btn_copy = QPushButton("Copy")
+        btn_copy.clicked.connect(
+            lambda: QApplication.clipboard().setText("\n".join(self._tracebacks))
+        )
+        btn_close = QPushButton("Dong")
+        btn_close.clicked.connect(dlg.accept)
+        btns.addStretch(1)
+        btns.addWidget(btn_copy)
+        btns.addWidget(btn_close)
+        lay.addLayout(btns)
+        dlg.exec()
+
+    def _toggle_console(self) -> None:
+        self._console_expanded = self.btn_console_toggle.isChecked()
+        self.txt_console.setVisible(self._console_expanded)
+        self.btn_console_toggle.setText(
+            "▼ Nhật ký hệ thống (Console Logs)"
+            if self._console_expanded
+            else "▶ Nhật ký hệ thống (Console Logs)"
+        )
+
+    # ------------------------------------------------------------------
+    # Keo tha
     # ------------------------------------------------------------------
     def dragEnterEvent(self, event) -> None:
         if event.mimeData().hasUrls():
@@ -506,11 +703,11 @@ class DesktopApp(QMainWindow):
         event.acceptProposedAction()
 
     # ------------------------------------------------------------------
-    # Chọn file / xử lý
+    # Chon file / xu ly
     # ------------------------------------------------------------------
     def _select_files(self) -> None:
         files, _ = QFileDialog.getOpenFileNames(
-            self, "Chọn file PDF", str(APP_ROOT), "PDF Files (*.pdf)"
+            self, "Chon file PDF", str(APP_ROOT), "PDF Files (*.pdf)"
         )
         if files:
             self._process_files(files)
@@ -521,7 +718,7 @@ class DesktopApp(QMainWindow):
         if not new_paths:
             return
 
-        self.lbl_status.setText(f"Đang xử lý {len(new_paths)} file…")
+        self.lbl_status.setText(f"Dang xu ly {len(new_paths)} file…")
         self.btn_select.setEnabled(False)
         self.btn_clear.setEnabled(False)
 
@@ -534,27 +731,31 @@ class DesktopApp(QMainWindow):
             worker.start()
 
     # ------------------------------------------------------------------
-    # Kết quả parse
+    # Ket qua parse
     # ------------------------------------------------------------------
     @Slot(object)
     def _on_parse_result(self, result: ParseResult) -> None:
         self._results.append(result)
         self._add_list_item(result)
         self._refresh_summary()
-        self.lbl_status.setText(f"Đã xử lý {len(self._results)} file")
+        self.lbl_status.setText(f"Da xu ly {len(self._results)} file")
         self.btn_select.setEnabled(True)
         self.btn_clear.setEnabled(True)
         self.btn_send.setEnabled(len(self._results) > 0)
         self.tabs.setEnabled(True)
 
         if self._selected_result is None:
-            self.list_files.setCurrentRow(0)
+            self.list_files.setCurrentCell(0, 0)
 
     @Slot(str, str)
     def _on_parse_error(self, file_path: str, error_message: str) -> None:
         file_name = os.path.basename(file_path)
-        self.lbl_status.setText(f"Lỗi xử lý {file_name}")
-        QMessageBox.warning(self, "Lỗi parse PDF", f"File: {file_name}\n\n{error_message}")
+        self.lbl_status.setText(f"Loi xu ly {file_name}")
+        # Log tom sat (mask token) thay thanh hop thoat canh bao nhieu van de
+        self._append_log(
+            f"Loi parse PDF: {file_name} — {error_message.strip().splitlines()[0] if error_message else ''}"
+        )
+        QMessageBox.warning(self, "Loi parse PDF", f"File: {file_name}\n\n{error_message}")
         self.btn_select.setEnabled(True)
         self.btn_clear.setEnabled(True)
 
@@ -566,12 +767,12 @@ class DesktopApp(QMainWindow):
         row = self.list_files.rowCount()
         self.list_files.insertRow(row)
 
-        # Tên file
+        # Ten file
         item_name = QTableWidgetItem(result.file_name)
         item_name.setData(Qt.ItemDataRole.UserRole, result.file_path)
         self.list_files.setItem(row, 0, item_name)
 
-        # Phân loại (badge màu)
+        # Phan loai (badge mau)
         source_label = result.source_label
         item_source = QTableWidgetItem(source_label)
         if result.source == "tiktok_shop":
@@ -585,18 +786,18 @@ class DesktopApp(QMainWindow):
             item_source.setForeground(QColor("#c62828"))
         self.list_files.setItem(row, 1, item_source)
 
-        # Ngày
+        # Ngay
         item_date = QTableWidgetItem(result.order_date or "—")
         item_date.setTextAlignment(Qt.AlignCenter)
         self.list_files.setItem(row, 2, item_date)
 
-        # Số sản phẩm
+        # So san pham
         item_qty = QTableWidgetItem(str(result.num_products))
         item_qty.setTextAlignment(Qt.AlignCenter)
         self.list_files.setItem(row, 3, item_qty)
 
-        # Trạng thái
-        item_status = QTableWidgetItem("Chờ gửi")
+        # Trang thai
+        item_status = QTableWidgetItem("Cho gui")
         item_status.setTextAlignment(Qt.AlignCenter)
         item_status.setBackground(QColor("#fffde7"))
         item_status.setForeground(QColor("#f57f17"))
@@ -609,14 +810,14 @@ class DesktopApp(QMainWindow):
         processed = len(self._results)
         sent = sum(1 for r in self._results if r.html_message)
         self.lbl_queue_summary.setText(
-            f"Tổng cộng: {total} | Đã xử lý: {processed} | Đã gửi: {sent}"
+            f"Tong cong: {total} | Da xu ly: {processed} | Da gui: {sent}"
         )
 
     # ------------------------------------------------------------------
-    # Chọn file trong danh sách
+    # Chon file trong danh sach
     # ------------------------------------------------------------------
     def _on_item_changed(self) -> None:
-        rows = self.list_files.selectedRows()
+        rows = self.list_files.selectionModel().selectedRows()
         if not rows:
             return
         row = rows[0].row()
@@ -630,11 +831,11 @@ class DesktopApp(QMainWindow):
         self._selected_result = result
         self._fill_tabs(result)
 
-        # Cập nhật trạng thái item
+        # Cap nhat trang thai item
         for r in range(self.list_files.rowCount()):
             it = self.list_files.item(r, 4)
             if it:
-                it.setText("Đã gửi" if r == row else "Chờ gửi")
+                it.setText("Da gui" if r == row else "Cho gui")
                 it.setBackground(
                     QColor("#c8e6c9") if r == row else QColor("#fffde7")
                 )
@@ -654,7 +855,7 @@ class DesktopApp(QMainWindow):
         self.txt_raw_text.setPlainText(result.raw_text)
 
     # ------------------------------------------------------------------
-    # Xóa / xuất / gửi
+    # Xoa / xuat / gui
     # ------------------------------------------------------------------
     def _clear_list(self) -> None:
         self._results.clear()
@@ -665,7 +866,7 @@ class DesktopApp(QMainWindow):
         self._selected_result = None
         self.tabs.setEnabled(False)
         self.btn_send.setEnabled(False)
-        self.lbl_status.setText("Sẵn sàng")
+        self.lbl_status.setText("San sang")
         self._refresh_summary()
 
     def _copy_html(self) -> None:
@@ -673,14 +874,14 @@ class DesktopApp(QMainWindow):
             return
         clipboard = QApplication.clipboard()
         clipboard.setText(self._selected_result.html_message)
-        self.lbl_status.setText("Đã copy HTML vào clipboard")
-        QTimer.singleShot(1500, lambda: self.lbl_status.setText("Sẵn sàng"))
+        self.lbl_status.setText("Da copy HTML vao clipboard")
+        QTimer.singleShot(1500, lambda: self.lbl_status.setText("San sang"))
 
     def _export_summary(self) -> None:
         if not self._results:
             return
         path, _ = QFileDialog.getSaveFileName(
-            self, "Xuất bảng tóm tắt", str(APP_ROOT / "summary.csv"),
+            self, "Xuat bang tom tat", str(APP_ROOT / "summary.csv"),
             "CSV Files (*.csv);;JSON Files (*.json)"
         )
         if not path:
@@ -706,7 +907,7 @@ class DesktopApp(QMainWindow):
                 with open(path, "w", encoding="utf-8-sig", newline="") as f:
                     writer = csv.writer(f)
                     writer.writerow(
-                        ["File", "Phân loại", "Ngày", "Số sản phẩm", "SKU/Q'ty"]
+                        ["File", "Phan loai", "Ngay", "So san pham", "SKU/Q'ty"]
                     )
                     for r in self._results:
                         sku = ""
@@ -718,17 +919,17 @@ class DesktopApp(QMainWindow):
                             [r.file_name, r.source_label, r.order_date,
                              r.num_products, f"{sku} / {qty}"]
                         )
-            self.lbl_status.setText(f"Đã xuất: {os.path.basename(path)}")
-            QTimer.singleShot(2000, lambda: self.lbl_status.setText("Sẵn sàng"))
+            self.lbl_status.setText(f"Da xuat: {os.path.basename(path)}")
+            QTimer.singleShot(2000, lambda: self.lbl_status.setText("San sang"))
         except Exception as exc:  # noqa: BLE001
-            QMessageBox.critical(self, "Lỗi xuất file", str(exc))
+            QMessageBox.critical(self, "Loi xuat file", str(exc))
 
     def _send_to_telegram(self) -> None:
         if not self.config.is_configured:
             QMessageBox.warning(
-                self, "Chưa cấu hình",
-                "Vui lòng nhập Telegram Bot Token và Chat ID trong bảng cấu hình "
-                "(nút Cài đặt Bot hoặc chỉnh sửa file config.json)."
+                self, "Chua cau hinh",
+                "Vui long nhap Telegram Bot Token va Chat ID trong bang cau hinh "
+                "(nut Cai dat Bot hoac chinh sua file config.json)."
             )
             return
         if not self._selected_result:
@@ -738,19 +939,19 @@ class DesktopApp(QMainWindow):
         chat_id = self.config.get("telegram_chat_id", "")
         if self.dry_run:
             QMessageBox.information(
-                self, "Chế độ thử (dry_run)",
-                f"Đây là chế độ thử, không gửi thật lên Telegram.\n\n"
-                f"Nội dung sẽ gửi (nếu bật thật):\n\n"
+                self, "Che do thu (dry_run)",
+                f"Day la che do thu, khong gui thuc len Telegram.\n\n"
+                f"Noi dung se gui (neu bat thuc):\n\n"
                 f"{self._selected_result.html_message}"
             )
             return
 
         confirm = QMessageBox.question(
-            self, "Xác nhận gửi thật",
-            f"Bạn có chắc muốn gửi tin nhắn này lên Telegram?\n\n"
+            self, "Xac nhan gui thuc",
+            f"Ban co chac muon gui tin nhan nay len Telegram?\n\n"
             f"File: {self._selected_result.file_name}\n"
             f"Chat ID: {chat_id}\n\n"
-            f"Nội dung:\n{self._selected_result.html_message[:300]}…",
+            f"Noi dung:\n{self._selected_result.html_message[:300]}…",
             QMessageBox.Yes | QMessageBox.No,
         )
         if confirm != QMessageBox.Yes:
@@ -763,8 +964,8 @@ class DesktopApp(QMainWindow):
             payload = {
                 "chat_id": chat_id,
                 "text": (
-                    f"📄 Tóm tắt tệp: <b>{html.escape(self._selected_result.file_name)}</b>\n"
-                    f"🏷 Phân loại đơn:  <b>{html.escape(self._selected_result.source_label)}</b>\n\n"
+                    f"📄 Tom tat tep: <b>{html.escape(self._selected_result.file_name)}</b>\n"
+                    f"🏷 Phan loai don:  <b>{html.escape(self._selected_result.source_label)}</b>\n\n"
                     f"{self._selected_result.html_message}"
                 ),
                 "parse_mode": "HTML",
@@ -772,22 +973,22 @@ class DesktopApp(QMainWindow):
             }
             resp = requests.post(url, json=payload, timeout=15)
             if resp.status_code == 200:
-                QMessageBox.information(self, "Gửi thành công", "Đã gửi tin nhắn lên Telegram.")
-                self.lbl_status.setText("Đã gửi thử lên Telegram")
+                QMessageBox.information(self, "Gui thanh cong", "Da gui tin nhan len Telegram.")
+                self.lbl_status.setText("Da gui thu len Telegram")
                 self._refresh_summary()
             else:
                 QMessageBox.warning(
-                    self, "Gửi thất bại",
-                    f"Telegram trả về lỗi {resp.status_code}: {resp.text[:200]}"
+                    self, "Gui that bai",
+                    f"Telegram tra ve loi {resp.status_code}: {resp.text[:200]}"
                 )
         except Exception as exc:  # noqa: BLE001
-            QMessageBox.critical(self, "Lỗi gửi", str(exc))
+            QMessageBox.critical(self, "Loi gui", str(exc))
 
     # ------------------------------------------------------------------
     # Bot runner
     # ------------------------------------------------------------------
     def _init_bot_runner(self) -> None:
-        """Khởi tạo BotRunner và kết nối signals."""
+        """Khoi tao BotRunner va ket noi signals."""
         self.bot_runner = BotRunner(self.config, self)
         self.bot_runner.status_changed.connect(self._on_bot_status_changed)
         self.bot_runner.log_line.connect(self._on_bot_log_line)
@@ -819,50 +1020,43 @@ class DesktopApp(QMainWindow):
 
     def _on_bot_status_changed(self, status: str) -> None:
         if status == "running":
-            self.lbl_bot_status.setText("Bot: Đang chạy")
+            self.lbl_bot_status.setText("🟢 Bot: Dang chay")
             self.lbl_bot_status.setStyleSheet(
                 "color: #2e7d32; font-size: 12px; font-weight: bold;"
             )
-            self.btn_bot_toggle.setText("Tắt Bot")
+            self.btn_bot_toggle.setText("Tat Bot")
             self.btn_bot_toggle.setChecked(True)
-            self.btn_bot_start.setEnabled(False)
-            self.btn_bot_stop.setEnabled(True)
             self.btn_bot_restart.setEnabled(True)
         elif status == "stopped":
-            self.lbl_bot_status.setText("Bot: Đã dừng")
+            self.lbl_bot_status.setText("⚫ Bot: Da dung")
             self.lbl_bot_status.setStyleSheet(
                 "color: #9e9e9e; font-size: 12px; font-weight: bold;"
             )
-            self.btn_bot_toggle.setText("Bật Bot")
+            self.btn_bot_toggle.setText("Bat Bot")
             self.btn_bot_toggle.setChecked(False)
-            self.btn_bot_start.setEnabled(True)
-            self.btn_bot_stop.setEnabled(False)
             self.btn_bot_restart.setEnabled(False)
         elif status == "error":
-            self.lbl_bot_status.setText("Bot: Lỗi")
+            self.lbl_bot_status.setText("🔴 Bot: Loi")
             self.lbl_bot_status.setStyleSheet(
                 "color: #c62828; font-size: 12px; font-weight: bold;"
             )
-            self.btn_bot_toggle.setText("Bật Bot")
+            self.btn_bot_toggle.setText("Bat Bot")
             self.btn_bot_toggle.setChecked(False)
-            self.btn_bot_start.setEnabled(True)
-            self.btn_bot_stop.setEnabled(False)
             self.btn_bot_restart.setEnabled(False)
 
         if self.tray:
             self.tray.set_bot_status(status)
 
     def _on_bot_log_line(self, line: str) -> None:
-        # Thêm vào console log (không in token)
-        if self.txt_console:
-            self.txt_console.append(line)
-            self.txt_console.moveCursor(QTextCursor.End)
-        if "khoi dong" in line.lower():
-            self.lbl_status.setText("Bot: đang khởi động…")
-        elif "da dong" in line.lower():
-            self.lbl_status.setText("Bot: đã dừng")
-        elif "loi" in line.lower():
-            self.lbl_status.setText("Bot: lỗi")
+        # Them vao console log (khong in token)
+        self._append_log(line)
+        low = line.lower()
+        if "khoi dong" in low:
+            self.lbl_status.setText("Bot: dang khoi dong…")
+        elif "da dung" in low:
+            self.lbl_status.setText("Bot: da dung")
+        elif "loi" in low:
+            self.lbl_status.setText("Bot: loi")
 
     def _on_bot_started(self) -> None:
         pass
@@ -871,19 +1065,19 @@ class DesktopApp(QMainWindow):
         pass
 
     # ------------------------------------------------------------------
-    # Cấu hình / Autostart / Tray
+    # Cau hinh / Autostart / Tray
     # ------------------------------------------------------------------
     def _on_dry_run_changed(self, state: int) -> None:
         self.dry_run = state == Qt.CheckState.Checked
         self.config.set("dry_run", self.dry_run)
         self.config.save()
         self.lbl_status.setText(
-            "Chế độ thử (dry_run) đã bật" if self.dry_run else "Chế độ thử đã tắt"
+            "Che do thu (dry_run) da bat" if self.dry_run else "Che do thu da tat"
         )
-        QTimer.singleShot(1500, lambda: self.lbl_status.setText("Sẵn sàng"))
+        QTimer.singleShot(1500, lambda: self.lbl_status.setText("San sang"))
 
     def _open_settings_dialog(self) -> None:
-        """Mở dialog cài đặt Bot Telegram, reload trạng thái sau khi lưu."""
+        """Mo dialog cai dat Bot Telegram, reload trang thai sau khi luu."""
         dlg = BotSettingsDialog(self.config, self)
         if dlg.exec() == QDialog.Accepted:
             self.dry_run = bool(self.config.get("dry_run", DRY_RUN_DEFAULT))
@@ -891,9 +1085,9 @@ class DesktopApp(QMainWindow):
             configured = self.config.is_configured
             self._update_config_badge(configured)
             self.lbl_status.setText(
-                "Đã lưu cấu hình Bot" if configured else "Đã lưu (chưa đủ token/chat_id)"
+                "Da luu cau hinh Bot" if configured else "Da luu (chua du token/chat_id)"
             )
-            QTimer.singleShot(2000, lambda: self.lbl_status.setText("Sẵn sàng"))
+            QTimer.singleShot(2000, lambda: self.lbl_status.setText("San sang"))
 
     def _update_config_badge(self, configured: bool) -> None:
         if configured:
@@ -902,7 +1096,7 @@ class DesktopApp(QMainWindow):
                 "color: #2e7d32; font-size: 12px; font-weight: bold;"
             )
         else:
-            self.lbl_config_badge.setText("Config: Thiếu")
+            self.lbl_config_badge.setText("Config: Thieu")
             self.lbl_config_badge.setStyleSheet(
                 "color: #c62828; font-size: 12px; font-weight: bold;"
             )
@@ -920,22 +1114,22 @@ class DesktopApp(QMainWindow):
         self.config.save()
         self.tray.set_autostart_checked(checked)
         self.lbl_status.setText(
-            "Tự khởi động cùng Windows: BẬT" if checked else "Tự khởi động: TẮT"
+            "Tu dong khoi dong cung Windows: BAT" if checked else "Tu dong khoi dong: TAT"
         )
-        QTimer.singleShot(2000, lambda: self.lbl_status.setText("Sẵn sàng"))
+        QTimer.singleShot(2000, lambda: self.lbl_status.setText("San sang"))
 
     def _show_config_status(self) -> None:
         configured = self.config.is_configured
         token = self.config.get("telegram_bot_token", "")
         chat_id = self.config.get("telegram_chat_id", "")
-        masked = (token[:4] + "…" + token[-4:]) if token else "chưa có"
+        masked = (token[:4] + "…" + token[-4:]) if token else "chua co"
         QMessageBox.information(
-            self, "Trạng thái cấu hình",
-            f"Cấu hình Telegram: {'Đã có' if configured else 'Chưa có'}\n"
+            self, "Trang thai cau hinh",
+            f"Cau hinh Telegram: {'Da co' if configured else 'Chua co'}\n"
             f"Token: {masked}\n"
-            f"Chat ID: {chat_id or 'chưa có'}\n"
-            f"Chế độ thử: {'Bật' if self.dry_run else 'Tắt'}\n"
-            f"Tự khởi động: {'Bật' if self.config.get('autostart') else 'Tắt'}"
+            f"Chat ID: {chat_id or 'chua co'}\n"
+            f"Che do thu: {'Bat' if self.dry_run else 'Tat'}\n"
+            f"Tu dong khoi dong: {'Bat' if self.config.get('autostart') else 'Tat'}"
         )
 
     def _apply_window_size(self) -> None:
@@ -946,7 +1140,7 @@ class DesktopApp(QMainWindow):
     def hide_to_tray(self) -> None:
         self.hide()
         self.tray.show_message(
-            APP_TITLE, "Ứng dụng đang chạy ở khu vực thông báo (System Tray)"
+            APP_TITLE, "Ung dung dang chay o khu vung thong bao (System Tray)"
         )
 
     def show_normal(self) -> None:
@@ -969,18 +1163,9 @@ class DesktopApp(QMainWindow):
         event.ignore()
         self.hide_to_tray()
 
-    def _toggle_console(self) -> None:
-        self._console_expanded = self.btn_console_toggle.isChecked()
-        self.txt_console.setVisible(self._console_expanded)
-        self.btn_console_toggle.setText(
-            "▼ Nhật ký hệ thống (Console Logs)"
-            if self._console_expanded
-            else "▶ Nhật ký hệ thống (Console Logs)"
-        )
-
 
 def main() -> int:
-    """Điểm vào chính cho ứng dụng desktop."""
+    """Diem vào chinh cho ung dung desktop."""
     app = QApplication(sys.argv)
     app.setApplicationName(APP_TITLE)
     app.setQuitOnLastWindowClosed(False)
