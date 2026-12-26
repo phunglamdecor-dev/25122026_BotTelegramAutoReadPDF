@@ -691,7 +691,6 @@ class DesktopApp(QMainWindow):
 
         self.tabs.addTab(self.scheduler_tab, "Lịch gửi")
 
-        self.tabs.setEnabled(False)
         layout.addWidget(self.tabs, stretch=1)
 
         # Nut hanh dong (thang hang, can chinh thang hang)
@@ -890,7 +889,6 @@ class DesktopApp(QMainWindow):
         self.btn_select.setEnabled(True)
         self.btn_clear.setEnabled(True)
         self.btn_send.setEnabled(len(self._results) > 0)
-        self.tabs.setEnabled(True)
 
         if self._selected_result is None:
             self.list_files.setCurrentCell(0, 0)
@@ -1012,7 +1010,6 @@ class DesktopApp(QMainWindow):
         self.txt_raw_html.clear()
         self.txt_raw_text.clear()
         self._selected_result = None
-        self.tabs.setEnabled(False)
         self.btn_send.setEnabled(False)
         self.lbl_status.setText("San sang")
         self._refresh_summary()
