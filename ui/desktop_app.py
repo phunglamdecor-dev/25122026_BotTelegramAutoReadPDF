@@ -38,10 +38,14 @@ from PySide6.QtGui import (
 from PySide6.QtWidgets import (
     QApplication,
     QCheckBox,
+    QDialog,
+    QDialogButtonBox,
     QFileDialog,
+    QFormLayout,
     QHBoxLayout,
     QHeaderView,
     QLabel,
+    QLineEdit,
     QListWidget,
     QListWidgetItem,
     QMainWindow,
@@ -78,6 +82,73 @@ from ui.autostart import is_autostart_enabled, enable_autostart, disable_autosta
 
 APP_TITLE = "Bot Telegram Auto Read PDF"
 DRY_RUN_DEFAULT = True
+
+
+class BotSettingsDialog(QDialog):
+    """Hộp thoại cài đặt Bot Telegram: đọc/ghi config.json (token, chat_id, dry_run).
+    Không hiển thị/log token đầy đủ — chỉ masked khi cần.
+    """
+
+    def __init__(self, config: AppConfig, parent=None):
+        super().__init__(parent)
+        self.config = config
+        self.setWindowTitle("Cài đặt Bot Telegram")
+        self.setMinimumWidth(500)
+        self._build_ui()
+        self._load_from_config()
+
+    def _build_ui(self) -> None:
+        layout = QVBoxLayout(self)
+
+        form = QFormLayout()
+
+        self.edit_token = QLineEdit()
+        self.edit_token.setEchoMode(QLineEdit.Password)
+        self.edit_token.setPlaceholderText("Nhập Telegram Bot Token (từ @BotFather)")
+        form.addRow("Bot Token:", self.edit_token)
+
+        self.edit_chat_id = QLineEdit()
+        self.edit_chat_id.setPlaceholderText("Nhập Chat ID (số)")
+        form.addRow("Chat ID:", self.edit_chat_id)
+
+        self.chk_dry_run = QCheckBox("Chế độ thử (dry_run) – không gửi thật")
+        self.chk_dry_run.setChecked(bool(self.config.get("dry_run", DRY_RUN_DEFAULT)))
+        form.addRow("", self.chk_dry_run)
+
+        layout.addLayout(form)
+
+        btns = QDialogButtonBox(
+            QDialogButtonBox.Save | QDialogButtonBox.Cancel
+        )
+        btns.accepted.connect(self._on_save)
+        btns.rejected.connect(self.reject)
+        layout.addWidget(btns)
+
+    def _load_from_config(self) -> None:
+        token = self.config.get("telegram_bot_token", "") or ""
+        chat_id = self.config.get("telegram_chat_id", "") or ""
+        # Hiển thị masked token (không log đầy đủ)
+        masked_token = ""
+        if token:
+            masked_token = token[:4] + "…" + token[-4:] if len(token) > 8 else "••••"
+        self.edit_token.setPlaceholderText(
+            "Đã lưu: " + masked_token if masked_token else "Nhập Telegram Bot Token"
+        )
+        self.edit_token.setText("")  # Không hiển thị đầy đủ token cũ
+        self.edit_chat_id.setText(str(chat_id) if chat_id else "")
+
+    def _on_save(self) -> None:
+        token = self.edit_token.text().strip()
+        chat_id = self.edit_chat_id.text().strip()
+        dry_run = self.chk_dry_run.isChecked()
+
+        if token:
+            self.config.set("telegram_bot_token", token)
+        if chat_id:
+            self.config.set("telegram_chat_id", chat_id)
+        self.config.set("dry_run", dry_run)
+        self.config.save()
+        self.accept()
 
 
 class DesktopApp(QMainWindow):
@@ -154,6 +225,9 @@ class DesktopApp(QMainWindow):
         self.btn_send.clicked.connect(self._send_to_telegram)
         self.btn_send.setEnabled(False)
 
+        self.btn_settings = QPushButton("Cài đặt Bot")
+        self.btn_settings.clicked.connect(self._open_settings_dialog)
+
         self.chk_dry_run = QCheckBox("Chế độ thử (dry_run) – không gửi thật")
         self.chk_dry_run.setChecked(self.dry_run)
         self.chk_dry_run.stateChanged.connect(self._on_dry_run_changed)
@@ -164,6 +238,7 @@ class DesktopApp(QMainWindow):
         ctrl.addWidget(self.btn_select)
         ctrl.addWidget(self.btn_clear)
         ctrl.addWidget(self.btn_export)
+        ctrl.addWidget(self.btn_settings)
         ctrl.addStretch(1)
         ctrl.addWidget(self.chk_dry_run)
         ctrl.addWidget(self.btn_send)
@@ -465,6 +540,19 @@ class DesktopApp(QMainWindow):
             "Chế độ thử (dry_run) đã bật" if self.dry_run else "Chế độ thử đã tắt"
         )
         QTimer.singleShot(1500, lambda: self.lbl_status.setText("Sẵn sàng"))
+
+    def _open_settings_dialog(self) -> None:
+        """Mở dialog cài đặt Bot Telegram, reload trạng thái sau khi lưu."""
+        dlg = BotSettingsDialog(self.config, self)
+        if dlg.exec() == QDialog.Accepted:
+            # Reload trạng thái cấu hình ngay lập tức
+            self.dry_run = bool(self.config.get("dry_run", DRY_RUN_DEFAULT))
+            self.chk_dry_run.setChecked(self.dry_run)
+            configured = self.config.is_configured
+            self.lbl_status.setText(
+                "Đã lưu cấu hình Bot" if configured else "Đã lưu (chưa đủ token/chat_id)"
+            )
+            QTimer.singleShot(2000, lambda: self.lbl_status.setText("Sẵn sàng"))
 
     def _refresh_autostart_checkbox(self) -> None:
         # Không có checkbox autostart trên UI chính, chỉ qua menu tray

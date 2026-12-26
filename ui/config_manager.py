@@ -84,7 +84,8 @@ class AppConfig:
     def save(self) -> None:
         try:
             self.config_path.parent.mkdir(parents=True, exist_ok=True)
-            with open(self.config_path, "w", encoding="utf-8-sig") as f:
+            # Luôn ghi UTF-8 KHÔNG BOM (không ghi BOM dù đọc cho phép cả hai)
+            with open(self.config_path, "w", encoding="utf-8") as f:
                 json.dump(self._data, f, ensure_ascii=False, indent=2)
         except Exception:
             pass
