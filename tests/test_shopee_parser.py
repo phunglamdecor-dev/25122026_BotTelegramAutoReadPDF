@@ -531,8 +531,8 @@ def test_get_source_label_tiktok_shop():
 
 
 def test_get_source_label_shopee_spx():
-    """Kiem tra nhãn 'Shopee / SPX' cho source shopee_spx."""
-    assert get_source_label("shopee_spx") == "Shopee / SPX"
+    """Kiem tra nhãn 'Shopee Shop' cho source shopee_spx."""
+    assert get_source_label("shopee_spx") == "Shopee Shop", get_source_label("shopee_spx")
     print("PASS: test_get_source_label_shopee_spx")
 
 
@@ -555,16 +555,17 @@ def test_get_source_label_invalid():
 # ============================================================================
 
 def test_format_noi_dung_hang_message_includes_classification():
-    """Kiem tra tin nhan format chua dong 'Phan loai don'."""
+    """Kiem tra tin nhan format chua dong 'Phan loai don:  Shopee Shop' (kiem tra khoang trang g kep sau dau ':')."""
     safe_name = html.escape("test <script>file</script>.pdf")
-    safe_label = html.escape("Shopee / SPX")
+    safe_label = html.escape("Shopee Shop")
     body = html.escape("Noi dung hang (Tong SL san pham: 1)\n1. Day Kim Tuyen 2m ... SL: 2")
     caption = (
         f"📄 Tom tat tep: <b>{safe_name}</b>\n"
-        f"🏷 Phan loai don: <b>{safe_label}</b>\n\n{body}"
+        f"🏷 Phan loai don:  <b>{safe_label}</b>\n\n{body}"
     )
     assert "&lt;script&gt;" in caption, "Phai thoat HTML ten file"
-    assert "🏷 Phan loai don: <b>Shopee / SPX</b>" in caption, "Phai chua dong Phan loai don"
+    # Kiem tra nhan hien thi la "Shopee Shop" va co khoang trang g kep sau dau ':'
+    assert "🏷 Phan loai don:  <b>Shopee Shop</b>" in caption, "Phai chua dong Phan loai don:  Shopee Shop"
     assert "Noi dung hang" in caption, "Phai chua noi dung hang"
     print("PASS: test_format_noi_dung_hang_message_includes_classification")
 

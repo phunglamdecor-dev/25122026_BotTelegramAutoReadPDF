@@ -164,7 +164,7 @@ async def handle_document(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
             body = html.escape(norm_text) if norm_text else "(không có nội dung)"
         caption = (
             f"📄 Tóm tắt tệp: <b>{safe_name}</b>\n"
-            f"🏷 Phân loại đơn: <b>{safe_label}</b>\n\n{body}"
+            f"🏷 Phân loại đơn:  <b>{safe_label}</b>\n\n{body}"
         )
 
         # 5. Chia nhieu tin neu vuot gioi han Telegram (~4096 ky tu)

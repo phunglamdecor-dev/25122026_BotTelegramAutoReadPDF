@@ -47,7 +47,7 @@ class DetectedProductTable:
 
 SOURCE_LABELS = {
     "tiktok_shop": "TikTok Shop",
-    "shopee_spx": "Shopee / SPX",
+    "shopee_spx": "Shopee Shop",
     "unknown": "Chưa xác định",
 }
 
