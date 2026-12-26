@@ -1,6 +1,9 @@
 """Bot runner QThread: khoi dong/dung tien trinh bot Telegram (main.py) o luong nen.
 
 Su dung lockfile/PID de chong chay trung lap (tranh loi Telegram 409 Conflict).
+Tren Windows, su dung CREATE_NEW_PROCESS_GROUP va taskkill /F /T de dung sanh
+ca wrapper (.venv\Scripts\python.exe) ca python.exe con (Python311\python.exe),
+tranh tinh trang main.py mo cos sau khi an tat Bot.
 Khong log token/secret.
 """
 
@@ -89,6 +92,25 @@ def _is_process_alive(pid: int) -> bool:
         return False
 
 
+def _kill_process_tree(pid: int) -> None:
+    """Dung cay tien trinh (cha + tat ca con) bang taskkill /F /T /PID.
+
+    De xu ly truong hop .venv\Scripts\python.exe la wrapper giai thua cho
+    Python311\python.exe: terminate() chi dung wrapper ma con lai python.exe
+    mo cos. taskkill /T dung het cay.
+    """
+    if pid is None or pid <= 0:
+        return
+    try:
+        subprocess.run(
+            ["taskkill", "/F", "/T", "/PID", str(pid)],
+            capture_output=True,
+            timeout=10,
+        )
+    except (OSError, subprocess.SubprocessError, Exception):  # noqa: BLE001
+        pass
+
+
 def _read_lockfile_pid() -> Optional[int]:
     """Doc PID tu lockfile neu co."""
     try:
@@ -142,9 +164,17 @@ class BotRunner(QThread):
     # Public API
     # ------------------------------------------------------------------
     def is_running(self) -> bool:
-        """Tra ve True neu tien trinh bot con dang chay."""
-        if self._proc is not None and self._proc.poll() is None:
-            return True
+        """Tra ve True neu tien trinh bot con dang chay.
+
+        Kiem tra ca _proc (wrapper) va lockfile/PID (python.exe thuc su hoac
+        wrapper con con song) de tranh bao sai "Bot: Loi" khi wrapper da thoat
+        nhung python.exe con con dang chay.
+        """
+        try:
+            if self._proc is not None and self._proc.poll() is None:
+                return True
+        except Exception:
+            pass
         pid = _read_lockfile_pid()
         if pid is not None and _is_process_alive(pid):
             return True
@@ -188,6 +218,10 @@ class BotRunner(QThread):
         try:
             env = os.environ.copy()
             env["BOT_CONFIG_PATH"] = str(self.config.config_path)
+            creationflags = 0
+            if sys.platform == "win32":
+                # Tao nhom tien trinh moi de taskkill /T co the dung het cay
+                creationflags = subprocess.CREATE_NEW_PROCESS_GROUP
             self._proc = subprocess.Popen(
                 [python_exe, str(MAIN_SCRIPT)],
                 env=env,
@@ -196,6 +230,7 @@ class BotRunner(QThread):
                 stderr=subprocess.STDOUT,
                 text=True,
                 bufsize=1,
+                creationflags=creationflags,
             )
             _write_lockfile(self._proc.pid)
             self._stop_requested = False
@@ -221,14 +256,33 @@ class BotRunner(QThread):
         return _read_lockfile_pid()
 
     def stop(self, timeout: float = 5.0) -> None:
-        """Dung tien trinh bot (terminate -> wait -> kill fallback).
+        """Dung tien trinh bot (taskkill /F /T /PID de dung sanh ca wrapper
+        .venv\Scripts\python.exe ca python.exe con Python311\python.exe).
 
-        Khong bao gi im lang: neu terminate/kill bi Access Denied hoac loi khac,
+        Khong bao gi im lang: neu taskkill bi Access Denied hoac loi khac,
         ghi ly do vao log_line va van cap nhat trang thai de UI mo khoa nut.
         """
         self._stop_requested = True
         stopped_ok = True
-        if self._proc is not None and self._proc.poll() is None:
+        pid = None
+        if self._proc is not None:
+            try:
+                pid = self._proc.pid
+            except Exception:
+                pid = None
+        if pid is None:
+            pid = _read_lockfile_pid()
+
+        if pid is not None and pid > 0:
+            # Dung cay tien trinh (cha + con) de khong bo lai main.py mo cos
+            _kill_process_tree(pid)
+            # Cho quan sat xac nhan het tien trinh
+            try:
+                time.sleep(0.5)
+            except Exception:
+                pass
+        elif self._proc is not None and self._proc.poll() is None:
+            # Fallback: terminate neu khong co PID lockfile
             try:
                 self._proc.terminate()
                 self._proc.wait(timeout=timeout)
@@ -238,15 +292,12 @@ class BotRunner(QThread):
                 except OSError as exc:  # noqa: BLE001
                     stopped_ok = False
                     self.log_line.emit(f"Loi kill bot (PID {self._proc.pid}): {exc}")
-            except OSError as exc:  # noqa: BLE001 (Access Denied, PID lạ, v.v.)
+            except OSError as exc:  # noqa: BLE001
                 stopped_ok = False
                 self.log_line.emit(f"Loi terminate bot (PID {self._proc.pid}): {exc}")
             except Exception as exc:  # noqa: BLE001
                 stopped_ok = False
                 self.log_line.emit(f"Loi dung bot (PID {self._proc.pid}): {exc}")
-        elif self._proc is not None:
-            # Tien trinh da ket thuc thanh cong
-            pass
 
         # Xoa lockfile (luon, neu con ton tai)
         _remove_lockfile()
