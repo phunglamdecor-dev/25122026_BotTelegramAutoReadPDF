@@ -7,9 +7,9 @@ pushd "%~dp0"
 set "PROJECT_DIR=%~dp0"
 set "PY_EXE=python.exe"
 set "KEEP_CMD=0"
+set "GUI_ARGS="
 
 :: Parse arguments: --keep-cmd keeps the CMD window open; other args passed to GUI
-set "GUI_ARGS="
 :parse_args
 if "%~1"=="" goto :args_done
 if /I "%~1"=="--keep-cmd" (
@@ -49,10 +49,10 @@ if "%KEEP_CMD%"=="1" (
     echo   Python exe:  %PY_EXE%
     echo   GUI args:    !GUI_ARGS!
     echo.
-    echo   Khoi dong ui.desktop_app (CMD duoc giu lai de debug)...
+    echo   Khoi dong ui.desktop_app (CMD duoc giu lai de debug)
     echo =========================================
 ) else (
-    echo Dang khoi dong Bot Telegram Auto Read PDF (GUI)…
+    echo Dang khoi dong Bot Telegram Auto Read PDF (GUI)
 )
 
 goto :runapp
