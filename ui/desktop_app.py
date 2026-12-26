@@ -30,6 +30,23 @@ from datetime import datetime
 from pathlib import Path
 from typing import Optional
 
+if sys.platform == "win32":
+    import ctypes
+    from ctypes import wintypes
+
+    _kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    _kernel32.CreateMutexW.argtypes = [
+        ctypes.c_void_p,
+        wintypes.BOOL,
+        wintypes.LPCWSTR,
+    ]
+    _kernel32.CreateMutexW.restype = wintypes.HANDLE
+    _kernel32.ReleaseMutex.argtypes = [wintypes.HANDLE]
+    _kernel32.ReleaseMutex.restype = wintypes.BOOL
+    _kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+    _kernel32.CloseHandle.restype = wintypes.BOOL
+    _ERROR_ALREADY_EXISTS = 183
+
 from PySide6.QtCore import (
     Qt,
     QSize,
@@ -73,6 +90,52 @@ from PySide6.QtWidgets import (
 APP_ROOT = Path(__file__).resolve().parent.parent
 if str(APP_ROOT) not in sys.path:
     sys.path.insert(0, str(APP_ROOT))
+
+# Guard chạy duy nhất 1 instance GUI (tranh mo nhieu cua so pythonw.exe)
+GUI_MUTEX_NAME = "Local\\BotTelegramAutoReadPDF_GUI_SingleInstance"
+GUI_LOCKFILE = APP_ROOT / ".gui_run.lock"
+
+_gui_mutex_handle = None
+
+
+def _try_acquire_single_instance() -> bool:
+    """Tra ve True neu duoc khoi tao instance GUI dau tien.
+
+    Tren Windows dung Named Mutex de phat hien instance GUI khac dang chay.
+    Neu co instance khac, tra ve False (instance moi can thoat ngay).
+    """
+    global _gui_mutex_handle
+    if sys.platform != "win32":
+        return True
+    try:
+        handle = _kernel32.CreateMutexW(None, False, GUI_MUTEX_NAME)
+        if not handle:
+            return True
+        last_err = ctypes.get_last_error()
+        if last_err == _ERROR_ALREADY_EXISTS:
+            _kernel32.CloseHandle(handle)
+            return False
+        _gui_mutex_handle = handle
+        return True
+    except Exception:
+        return True
+
+
+def _release_single_instance() -> None:
+    """Giai phong mutex va xoa lockfile GUI khi thoat."""
+    global _gui_mutex_handle
+    try:
+        if _gui_mutex_handle is not None:
+            _kernel32.ReleaseMutex(_gui_mutex_handle)
+            _kernel32.CloseHandle(_gui_mutex_handle)
+            _gui_mutex_handle = None
+    except Exception:
+        pass
+    try:
+        if GUI_LOCKFILE.exists():
+            GUI_LOCKFILE.unlink()
+    except Exception:
+        pass
 
 from bot import pdf_utils
 from bot.shopee_parser import (
@@ -1196,6 +1259,7 @@ class DesktopApp(QMainWindow):
         if self._worker and self._worker.isRunning():
             self._worker.quit()
             self._worker.wait(1000)
+        _release_single_instance()
         QApplication.instance().quit()
 
     def closeEvent(self, event) -> None:
@@ -1208,6 +1272,10 @@ class DesktopApp(QMainWindow):
 
 def main() -> int:
     """Diem vào chinh cho ung dung desktop."""
+    # Guard chay duy nhat 1 instance GUI (tranh mo nhieu pythonw.exe)
+    if not _try_acquire_single_instance():
+        return 0
+
     app = QApplication(sys.argv)
     app.setApplicationName(APP_TITLE)
     app.setQuitOnLastWindowClosed(False)
@@ -1219,7 +1287,10 @@ def main() -> int:
     if not minimized:
         window.show()
 
-    return app.exec()
+    try:
+        return app.exec()
+    finally:
+        _release_single_instance()
 
 
 if __name__ == "__main__":
