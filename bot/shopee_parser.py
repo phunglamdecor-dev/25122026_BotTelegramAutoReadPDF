@@ -81,13 +81,14 @@ def format_tiktok_shop_message(rows: list[dict], order_date: str = "") -> str:
         <b>Ng\u00e0y : <ngay dat hang (DD/MM/YYYY)></b>
 
         <b>\u25ca S\u1ea3n Ph\u1ea9m 1 :</b>
-                SKU : <sku (da escape HTML)>
-                Q'ty : <qty (da escape HTML)>
+                <u><i>SKU :</i></u> <sku (chỉ escape HTML, không bọc thẻ định dạng)>
+                <u><i>Q'ty :</i></u> <qty (chỉ escape HTML, không bọc thẻ định dạng)>
         <b>\u25ca S\u1ea3n Ph\u1ea9m 2 :</b>
                 ...
 
     Chuan hoa khoang trang trong SKU va Q'ty, giu nguyen ky tu dac biet (||).
     Escape HTML cho SKU va Q'ty de tranh loi Telegram 400 Bad Request.
+    Chi bọc <u><i>...</i></u> quanh nhãn, KHÔNG bọc thẻ định dạng quanh giá trị.
     Neu rows trong tra ve chuoi rong.
     Neu khong tim thay ngay dat hang thi trong sau dau ":" trong the <b>.
     """
@@ -107,8 +108,8 @@ def format_tiktok_shop_message(rows: list[dict], order_date: str = "") -> str:
         if not qty:
             qty = "0"
         lines.append("<b>\u25ca S\u1ea3n Ph\u1ea9m %d :</b>" % idx)
-        lines.append("        SKU : %s" % sku)
-        lines.append("        Q'ty : %s" % qty)
+        lines.append("        <u><i>SKU :</i></u> %s" % sku)
+        lines.append("        <u><i>Q'ty :</i></u> %s" % qty)
     return "\n".join(lines)
 
 
@@ -217,13 +218,14 @@ def format_shopee_message(
         <b>Ng\u00e0y : <ngay dat hang (DD/MM/YYYY)></b>
 
         <b>\u25ca S\u1ea3n Ph\u1ea9m 1 :</b>
-                T\u00ean S\u1ea3n Ph\u1ea9m :  <ten (da escape HTML, giu ||)>
-                 So Luong : <so luong (da escape HTML)>
+                <u><i>T\u00ean S\u1ea3n Ph\u1ea9m :</i></u>  <ten (chỉ escape HTML, không bọc thẻ định dạng)>
+                 <u><i>S\u1ed1 L\u01b0\u1ee3ng :</i></u> <so luong (chỉ escape HTML, không bọc thẻ định dạng)>
         <b>\u25ca S\u1ea3n Ph\u1ea9m 2 :</b>
                 ...
 
     Moi san pham co ten_san_pham va so_luong. Giu nguyen ky tu dac biet (||).
     Escape HTML cho ten va so luong de tranh loi Telegram 400 Bad Request.
+    Chi bọc <u><i>...</i></u> quanh nhãn, KHÔNG bọc thẻ định dạng quanh giá trị.
     Neu products trong tra ve chuoi rong.
     Neu khong tim thay ngay dat hang thi trong sau dau ":" trong the <b>.
     """
@@ -241,8 +243,8 @@ def format_shopee_message(
         )
         sl = html.escape((p.get("so_luong") or "").strip(), quote=False)
         lines.append("<b>\u25ca S\u1ea3n Ph\u1ea9m %d :</b>" % idx)
-        lines.append("        T\u00ean S\u1ea3n Ph\u1ea9m :  %s" % ten)
-        lines.append("        S\u1ed1 L\u01b0\u1ee3ng : %s" % sl)
+        lines.append("        <u><i>T\u00ean S\u1ea3n Ph\u1ea9m :</i></u>  %s" % ten)
+        lines.append("        <u><i>S\u1ed1 L\u01b0\u1ee3ng :</i></u> %s" % sl)
     return "\n".join(lines)
 
 
