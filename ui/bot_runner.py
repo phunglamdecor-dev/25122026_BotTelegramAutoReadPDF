@@ -306,10 +306,10 @@ class BotRunner(QThread):
         # Xoa lockfile (luon, neu con ton tai)
         _remove_lockfile()
         self._proc = None
-        if not stopped_ok:
-            self.status_changed.emit("error")
-        else:
-            self.status_changed.emit("stopped")
+        # Luon bao "stopped" sau khi nguoi dung/he thong yeu cau dung.
+        # Chi tiet loi (neu co) da duoc ghi qua log_line, UI khong can chuyen
+        # sang "Bot: Loi" vi nay la yeu cau dung tu dong, khong phai bot crash.
+        self.status_changed.emit("stopped")
         self.stopped.emit()
         self.log_line.emit("Bot da dung")
 

@@ -1079,11 +1079,18 @@ class DesktopApp(QMainWindow):
         elif status == "stopped":
             self._set_stopped_ui()
         elif status == "error":
-            self._set_error_ui()
+            # Chi hien thi "Bot: Loi" neu tien trinh bot thuc su khong con song.
+            # Neu bot van song (PID con hoac lockfile con hoat dong), giu lai
+            # badge "Bot: Dang chay" de tranh bao loi sai sau khi nhan/phan hoi PDF.
+            if self.bot_runner and self.bot_runner.is_running():
+                self._set_running_ui(self.bot_runner.current_pid())
+            else:
+                self._set_error_ui()
 
     def _on_bot_log_line(self, line: str) -> None:
-        # Them vao console log (khong in token). Khong ghi de lbl_status o day
-        # de tranh loi "dang khoi dong…" bi bo qua; trang thai chu quan duoc _on_bot_status_changed quan ly.
+        # Them vao console log (khong in token). Log loi/bao cao khong
+        # thay doi trang thai song cua tien trinh bot chi _on_bot_status_changed
+        # duoc phep dieu khien badge, tranh bao "Bot: Loi" sai khi bot van song.
         self._append_log(line)
         low = line.lower()
         if "khoi dong" in low and self.bot_runner:
@@ -1091,8 +1098,6 @@ class DesktopApp(QMainWindow):
             self._set_running_ui(self.bot_runner.current_pid())
         elif "da dung" in low:
             self._set_stopped_ui()
-        elif "loi" in low:
-            self._set_error_ui()
 
     def _on_bot_started(self) -> None:
         if self.bot_runner:
