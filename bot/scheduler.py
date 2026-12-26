@@ -43,7 +43,7 @@ def _local_now() -> datetime:
             return datetime.now(ZoneInfo(LOCAL_TZ_NAME))
         except Exception:
             pass
-    # Fallback: thoi gian he thong (co the chinh sau neu can)
+    # Fallback: thoi gian he thong
     return datetime.now()
 
 
@@ -100,36 +100,46 @@ async def send_daily_greeting(
         return False
 
 
-def should_send_today(state: BotStateConfig) -> bool:
-    """Kiem tra co phai den luc gui va chua gui hom nay hay khong."""
+def should_send_today(state: BotStateConfig) -> tuple[bool, str]:
+    """Kiem tra co phai den luc gui va chua gui hom nay hay khong.
+
+    Tra ve (co_khong, ly_do) de log ror rang.
+
+    Ly do bo qua:
+      - disabled: daily_greeting_enabled = False
+      - no_chat_id: chua co target_chat_id
+      - invalid_time: gio hen khong hop le
+      - not_due: chua den gio hen
+      - already_sent: da gui hom nay
+    """
     if not state.get("daily_greeting_enabled", False):
-        return False
+        return False, "disabled"
 
     target_chat_id = state.get("daily_greeting_target_chat_id", "")
     if not target_chat_id:
-        return False
+        return False, "no_chat_id"
 
     scheduled_time = _parse_time(state.get("daily_greeting_time", "06:30"))
     if scheduled_time is None:
-        return False
+        return False, "invalid_time"
 
     now = _local_now()
     now_time = now.time()
-    # Da den luc hen (giong hoaac muon hon) va chua qua 1 phut
     if now_time < scheduled_time:
-        return False
+        return False, "not_due"
 
     last_sent = state.get("last_daily_greeting_date", "")
     if last_sent == _today_str():
-        return False
+        return False, "already_sent"
 
-    return True
+    return True, "ok"
 
 
 async def run_scheduler_job(context: ContextTypes.DEFAULT_TYPE) -> None:
     """Job chay moi phut de kiem tra va gui tin chao ngay hang neu den luc.
 
     Duoc dang ky voi application.job_queue chay cung voi polling.
+    Mỗi nhit kiem tra ghi log ly do bo qua (neu khong gui) de de bao loi.
     """
     try:
         state = load_state()
@@ -137,17 +147,33 @@ async def run_scheduler_job(context: ContextTypes.DEFAULT_TYPE) -> None:
         logger.warning("Lich hen: Khong doc duoc bot_state.json: %s", exc)
         return
 
-    if not should_send_today(state):
+    ok, reason = should_send_today(state)
+
+    if not ok:
+        logger.info(
+            "Lich hen: Bo qua gui (reason=%s, enabled=%s, chat_id=%s, time=%s, last_sent=%s)",
+            reason,
+            state.get("daily_greeting_enabled", False),
+            state.get("daily_greeting_target_chat_id", ""),
+            state.get("daily_greeting_time", "06:30"),
+            state.get("last_daily_greeting_date", ""),
+        )
         return
 
     target_chat_id = state.get("daily_greeting_target_chat_id", "")
     bot: Bot = context.bot
 
-    ok = await send_daily_greeting(bot, target_chat_id)
-    if ok:
+    send_ok = await send_daily_greeting(bot, target_chat_id)
+    if send_ok:
         # Cap nhat last_daily_greeting_date de chong trung lap
         state.set("last_daily_greeting_date", _today_str())
         try:
             state.save()
+            logger.info(
+                "Lich hen: Da gui thanh cong va cap nhat last_daily_greeting_date=%s",
+                _today_str(),
+            )
         except Exception as exc:  # noqa: BLE001
             logger.warning("Lich hen: Khong luu duoc bot_state.json: %s", exc)
+    else:
+        logger.warning("Lich hen: Gui that bai, khong cap nhat last_daily_greeting_date")

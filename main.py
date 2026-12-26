@@ -45,6 +45,9 @@ def build_application():
     # Lich hen gui tin chao ngay hang ngay (chay cung voi polling, moi phut)
     if application.job_queue is not None:
         application.job_queue.run_repeating(run_scheduler_job, interval=60, first=10)
+        logger.info("Lich hen: Da dang ky run_scheduler_job moi 60s (first=10s)")
+    else:
+        logger.warning("Lich hen: job_queue khong co the, lich hen gui tin chao se khong chay")
 
     return application
 
