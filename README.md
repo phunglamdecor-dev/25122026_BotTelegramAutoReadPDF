@@ -125,3 +125,71 @@ Khi chọn chế độ 2 hoặc 3, truy cập `http://127.0.0.1:5000` để xem:
 ## Xây dựng chạy làm dịch vụ Windows (tùy chọn)
 
 Nếu muốn chạy như dịch vụ Windows 24/7, có thể dùng `nssm` hoặc tạo task lên lịch chạy `python main.py` khi khởi động.
+
+## Ứng dụng desktop (ui/)
+
+Ứng dụng Windows Desktop bằng **Python + PySide6** giúp vận hành và kiểm thử bot đọc PDF trên máy cục bộ.
+
+### Cấu trúc
+
+```
+ui/
+├── __init__.py
+├── desktop_app.py    # Cửa sổ chính (QMainWindow)
+├── worker.py         # QThread parse PDF ở luồng nền
+├── config_manager.py # Lưu/đọc cấu hình desktop (token, chat_id, dry_run)
+├── tray_manager.py   # Quản lý System Tray (QSystemTrayIcon)
+└── autostart.py      # Helper ghi/xóa key Registry Run (tự khởi động Windows)
+```
+
+### Tính năng
+
+- Kéo thả hoặc chọn 1+ file PDF trực tiếp từ Windows Explorer.
+- Parse PDF ở luồng nền (QThread) để không đơ giao diện khi xử lý nhiều file/đa trang.
+- Hiển thị danh sách file: tên tệp, phân loại ("Shopee Shop" / "TikTok Shop"), Ngày (<DD/MM/YYYY>), số sản phẩm.
+- 3 tab chi tiết khi chọn 1 file:
+  - **Preview**: Hiển thị trực quan định dạng tin nhắn HTML Telegram (có nút Copy HTML).
+  - **Raw HTML**: Mã HTML gốc chuẩn bị gửi lên Telegram.
+  - **Raw Text**: Văn bản thô trích xuất từ PDF để debug nhanh lỗi thiếu ngày/ngắt dòng.
+- Nút "Gửi thử lên Telegram" (chỉ bật khi đã cấu hình token/chat_id, có hộp thoại xác nhận trước khi gửi; tuyệt đối không hiển thị/log token bí mật).
+- Nút xuất bảng tóm tắt ra CSV/JSON.
+- System Tray với menu chuột phải: "Mở cửa sổ", "Trạng thái cấu hình", "Tự khởi động cùng Windows" (checkbox bật/tắt), "Thoát hẳn".
+- Khi bấm nút X: ẩn xuống System Tray (không thoát app). Chỉ thoát hẳn khi chọn "Thoát hẳn" từ menu tray.
+- Khóa đơn tiến trình (single-instance).
+- Chạy với tham số `--minimized` (dùng khi autostart) để ẩn thẳng xuống tray.
+- Chế độ mặc định preview-only (`dry_run=True`), không tự gửi thật Telegram nếu chưa bấm xác nhận.
+
+### Cài đặt
+
+```powershell
+pip install -r requirements.txt
+```
+
+`requirements.txt` đã bao gồm `PySide6==6.6.0`.
+
+### Chạy giao diện desktop
+
+```powershell
+python ui/desktop_app.py
+```
+
+Chạy ẩn thẳng xuống System Tray (dùng khi autostart):
+
+```powershell
+python ui/desktop_app.py --minimized
+```
+
+### Tự khởi động cùng Windows
+
+Mặc định TẮT khi đang phát triển. Bật/tắt qua:
+- Checkbox "Tự khởi động cùng Windows" trong menu System Tray (chuột phải vào icon tray).
+- Hoặc tắt toàn bộ bộ khởi động của ứng dụng trong Task Manager → Khởi động.
+
+Cơ chế ghi vào `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` (không cần quyền Admin).
+
+### Lưu ý về đường dẫn
+
+Mọi đường dẫn (config, .env, log, trash/) được resolve theo thư mục gốc của app (tuyệt đối), không phụ thuộc current working directory khi Windows autostart.
+
+## Quyền bot trong nhóm
+...

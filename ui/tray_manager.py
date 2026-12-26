@@ -1,0 +1,90 @@
+"""Quản lý System TrayIcon cho ứng dụng desktop."""
+
+from __future__ import annotations
+
+from PySide6.QtCore import QObject, Signal
+from PySide6.QtGui import QAction, QIcon
+from PySide6.QtWidgets import QApplication, QMenu, QSystemTrayIcon
+
+from ui.autostart import is_autostart_enabled, enable_autostart, disable_autostart
+
+
+class TrayManager(QObject):
+    """Quản lý QSystemTrayIcon và menu chuột phải."""
+
+    # Signals
+    show_window_requested = Signal()
+    exit_requested = Signal()
+    autostart_toggled = Signal(bool)
+    status_requested = Signal()
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.tray: QSystemTrayIcon | None = None
+        self._menu: QMenu | None = None
+        self._autostart_action: QAction | None = None
+        self._init_tray()
+
+    def _init_tray(self) -> None:
+        if not QSystemTrayIcon.isSystemTrayAvailable():
+            return
+
+        self.tray = QSystemTrayIcon(self.parent())
+        self.tray.setIcon(self.parent().windowIcon() if self.parent() else QIcon())
+
+        self._menu = QMenu(self.parent())
+
+        show_action = QAction("Mở cửa sổ", self.parent())
+        show_action.triggered.connect(self.show_window_requested.emit)
+        self._menu.addAction(show_action)
+
+        status_action = QAction("Trạng thái cấu hình", self.parent())
+        status_action.triggered.connect(self.status_requested.emit)
+        self._menu.addAction(status_action)
+
+        self._menu.addSeparator()
+
+        self._autostart_action = QAction("Tự khởi động cùng Windows", self.parent())
+        self._autostart_action.setCheckable(True)
+        self._autostart_action.setChecked(is_autostart_enabled())
+        self._autostart_action.triggered.connect(self._on_autostart_toggled)
+        self._menu.addAction(self._autostart_action)
+
+        self._menu.addSeparator()
+
+        exit_action = QAction("Thoát hẳn", self.parent())
+        exit_action.triggered.connect(self.exit_requested.emit)
+        self._menu.addAction(exit_action)
+
+        self.tray.setContextMenu(self._menu)
+        self.tray.activated.connect(self._on_tray_activated)
+        self.tray.show()
+
+    def _on_tray_activated(self, reason: QSystemTrayIcon.ActivationReason) -> None:
+        if reason == QSystemTrayIcon.ActivationReason.DoubleClick:
+            self.show_window_requested.emit()
+
+    def _on_autostart_toggled(self, checked: bool) -> None:
+        if checked:
+            ok = enable_autostart()
+        else:
+            ok = disable_autostart()
+        if ok:
+            self.autostart_toggled.emit(checked)
+        else:
+            # Revert nếu thao tác thất bại
+            self._autostart_action.setChecked(not checked)
+
+    def set_autostart_checked(self, checked: bool) -> None:
+        if self._autostart_action:
+            self._autostart_action.blockSignals(True)
+            self._autostart_action.setChecked(checked)
+            self._autostart_action.blockSignals(False)
+
+    def show_message(self, title: str, message: str, msecs: int = 3000) -> None:
+        if self.tray:
+            self.tray.showMessage(title, message, QSystemTrayIcon.MessageIcon.Information, msecs)
+
+    def hide(self) -> None:
+        if self.tray:
+            self.tray.hide()
