@@ -91,6 +91,10 @@ APP_ROOT = Path(__file__).resolve().parent.parent
 if str(APP_ROOT) not in sys.path:
     sys.path.insert(0, str(APP_ROOT))
 
+# Khi chay tu Registry Run (khong co CMD cha), dat cwd ve goc repo de
+# cac duong dan tuyen doi (config, lockfile, logs, temp) hoat dung dung.
+os.chdir(str(APP_ROOT))
+
 # Guard chạy duy nhất 1 instance GUI (tranh mo nhieu cua so pythonw.exe)
 GUI_MUTEX_NAME = "Local\\BotTelegramAutoReadPDF_GUI_SingleInstance"
 GUI_LOCKFILE = APP_ROOT / ".gui_run.lock"
@@ -244,7 +248,9 @@ class BotSettingsDialog(QDialog):
         self.chk_dry_run = QCheckBox("Chế độ thử (dry_run) – không gửi thật")
         self.chk_dry_run.setChecked(bool(self.config.get("dry_run", DRY_RUN_DEFAULT)))
         self.chk_autostart_bot = QCheckBox("Tự động khởi động Bot cùng GUI")
-        self.chk_autostart_bot.setChecked(True)
+        # Dong bo trang thai tu Registry Run (khong hardcode True)
+        self.chk_autostart_bot.setChecked(is_autostart_enabled())
+        self.chk_autostart_bot.stateChanged.connect(self._on_autostart_checkbox_changed)
         form.addRow("", self.chk_dry_run)
         form.addRow("", self.chk_autostart_bot)
 
@@ -299,6 +305,23 @@ class BotSettingsDialog(QDialog):
         self.config.set("dry_run", dry_run)
         self.config.save()
         self.accept()
+
+    def _on_autostart_checkbox_changed(self, state: int) -> None:
+        """Dong bo checkbox tu dong khoi dong voi Registry Run."""
+        checked = state == Qt.CheckState.Checked
+        if checked:
+            ok = enable_autostart()
+        else:
+            ok = disable_autostart()
+        if not ok:
+            # Revert neu that bai
+            self.chk_autostart_bot.stateChanged.disconnect(
+                self._on_autostart_checkbox_changed
+            )
+            self.chk_autostart_bot.setChecked(not checked)
+            self.chk_autostart_bot.stateChanged.connect(
+                self._on_autostart_checkbox_changed
+            )
 
 
 class DesktopApp(QMainWindow):
