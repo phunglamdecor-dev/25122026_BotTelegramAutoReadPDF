@@ -1,8 +1,9 @@
 """Bot runner QThread: khoi dong/dung tien trinh bot Telegram (main.py) o luong nen.
 
 Su dung lockfile/PID de chong chay trung lap (tranh loi Telegram 409 Conflict).
-Tren Windows, su dung CREATE_NEW_PROCESS_GROUP va taskkill /F /T de dung sanh
-ca wrapper (.venv\Scripts\python.exe) ca python.exe con (Python311\python.exe),
+Tren Windows, su dung CREATE_NO_WINDOW + CREATE_NEW_PROCESS_GROUP de chay bot an
+(khong mo cua so CMD) va taskkill /F /T de dung sanh ca wrapper
+(.venv\Scripts\python.exe) ca python.exe con (Python311\python.exe),
 tranh tinh trang main.py mo cos sau khi an tat Bot.
 Khong log token/secret.
 """
@@ -30,6 +31,16 @@ LOCKFILE = APP_ROOT / ".bot_run.lock"
 
 _PROCESS_QUERY_LIMITED_INFORMATION = 0x00001000
 _STILL_ACTIVE = 259
+
+# Windows creation flags: an cua so (khong CMD) + nhom tien trinh moi
+if sys.platform == "win32":
+    _CREATE_NO_WINDOW = 0x00000800  # subprocess.CREATE_NO_WINDOW
+    _CREATE_NEW_PROCESS_GROUP = 0x00000200  # subprocess.CREATE_NEW_PROCESS_GROUP
+    _DETACHED_PROCESS = 0x00000008  # subprocess.DETACHED_PROCESS
+else:
+    _CREATE_NO_WINDOW = 0
+    _CREATE_NEW_PROCESS_GROUP = 0
+    _DETACHED_PROCESS = 0
 
 _kernel32 = None
 if sys.platform == "win32":
@@ -90,6 +101,19 @@ def _is_process_alive(pid: int) -> bool:
         return False
     except Exception:
         return False
+
+
+def _make_startupinfo() -> Optional[subprocess.STARTUPINFO]:
+    """Tao STARTUPINFO an cua so console tren Windows (SW_HIDE).
+
+    Tra ve None tren he dieu hanh khong phai Windows.
+    """
+    if sys.platform != "win32":
+        return None
+    si = subprocess.STARTUPINFO()
+    si.dwFlags = subprocess.STARTF_USESHOWWINDOW
+    si.wShowWindow = subprocess.SW_HIDE
+    return si
 
 
 def _kill_process_tree(pid: int) -> None:
@@ -222,10 +246,9 @@ class BotRunner(QThread):
             # khi log ten file tieng Viet co dau), khong anh huong tien chinh.
             env["PYTHONUTF8"] = "1"
             env["PYTHONIOENCODING"] = "utf-8"
-            creationflags = 0
-            if sys.platform == "win32":
-                # Tao nhom tien trinh moi de taskkill /T co the dung het cay
-                creationflags = subprocess.CREATE_NEW_PROCESS_GROUP
+            # An cua so console + nhom tien trinh moi (de taskkill /T dung het cay)
+            creationflags = _CREATE_NO_WINDOW | _CREATE_NEW_PROCESS_GROUP
+            startupinfo = _make_startupinfo()
             self._proc = subprocess.Popen(
                 [python_exe, str(MAIN_SCRIPT)],
                 env=env,
@@ -235,6 +258,7 @@ class BotRunner(QThread):
                 text=True,
                 bufsize=1,
                 creationflags=creationflags,
+                startupinfo=startupinfo,
             )
             _write_lockfile(self._proc.pid)
             self._stop_requested = False
