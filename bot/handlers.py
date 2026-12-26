@@ -151,6 +151,15 @@ async def handle_document(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
             body = shopee_parser.format_tiktok_shop_message(
                 detection.rows, order_date=order_date
             )
+        elif detection.source == "shopee_spx" and detection.rows:
+            # Formatter Shopee/SPX da sap xep HTML (the <b>, escape ten/so luong)
+            # va san sang gui voi parse_mode="HTML", khong duoc escape lai lan nua.
+            shopee_date = getattr(detection, "_order_date", "") or shopee_parser.extract_shopee_order_date(
+                norm_text
+            )
+            body = shopee_parser.format_shopee_message(
+                detection.rows, order_date=shopee_date
+            )
         else:
             body = html.escape(norm_text) if norm_text else "(không có nội dung)"
         caption = (

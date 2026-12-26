@@ -3,6 +3,7 @@ import re
 import unicodedata
 
 from bot import pdf_utils
+from bot.shopee_parser import extract_shopee_order_date
 
 logger = logging.getLogger(__name__)
 
@@ -94,6 +95,89 @@ SHOPEE_END_MARKERS = [
     "tuyen nv giao hang",
     "theo dieu kien dieu khoan",
 ]
+
+
+def parse_shopee_products(text: str) -> dict:
+    """Tach danh sach san pham tu text Shopee/SPX.
+
+    Khoang vung tu sau "Noi dung hang" den truoc "Ngay dat hang:" (hoac
+    moke dung cuoi phieu / het text). Tach tung muc theo so thu tu
+    "1.", "2.", ... . Trong moi muc:
+      - ten_san_pham: lay tu "||" den truoc ", SL:" (hoac "SL:"), strip
+        khoang trang thua, giu nguyen "||". Neu khong co "||", fallback
+        ve doan truoc "SL:" thay vì tra rong.
+      - so_luong: lay so nguyen sau "SL:".
+
+    Tra ve: {"ngay_dat_hang": "...", "products": [{"ten_san_pham", "so_luong"}, ...]}
+    """
+    if not text:
+        return {"ngay_dat_hang": "", "products": []}
+
+    # Chuuan hoa khong dau (giu nguyen xuong dong) de tim vi tri bat dau / ket thuc.
+    text_norm = _strip_diacritics(text.lower())
+
+    # Tim bat dau "Noi dung hang"
+    start_marker = "noi dung hang"
+    start_idx = text_norm.find(start_marker)
+    if start_idx == -1:
+        return {"ngay_dat_hang": "", "products": []}
+
+    # Tim ket thuc: "Ngay dat hang:" hoac cac moke dung cuoi phieu hoac het text.
+    section = text[start_idx:]
+    section_norm = _strip_diacritics(section.lower())
+    end_idx = len(section)
+    end_markers = ["ngay dat hang:"] + [m.lower() for m in SHOPEE_END_MARKERS]
+    for marker in end_markers:
+        pos = section_norm.find(marker)
+        if pos != -1 and pos < end_idx:
+            end_idx = pos
+    section = section[:end_idx]
+
+    # Trich xuat ngay dat hang (tu toan bo text, khong chi trong section)
+    ngay_dat_hang = extract_shopee_order_date(text)
+
+    # Tach tung muc theo so thu tu "1.", "2.", ... (xu ly tren text gom xuong dong)
+    items = re.split(r"\n\s*\d+\.\s+", section)
+    products: list[dict] = []
+    for item in items[1:]:
+        item = item.strip()
+        if not item:
+            continue
+        # Vi tri "SL:" (tim ca 2 hoa thuong)
+        sl_idx = item.find("SL:")
+        if sl_idx == -1:
+            sl_idx = item.find("sl:")
+
+        # ten_san_pham: tu "||" den truoc ", SL:" (hoac "SL:")
+        pipe_idx = item.find("||")
+        ten_san_pham = ""
+        if pipe_idx != -1:
+            start = pipe_idx
+            end = sl_idx if (sl_idx != -1 and sl_idx > start) else len(item)
+            ten_san_pham = item[start:end].strip().rstrip(",").strip()
+        elif sl_idx != -1:
+            # Fallback: lay doan truoc "SL:" neu khong co "||"
+            ten_san_pham = item[:sl_idx].strip().rstrip(",").strip()
+
+        # so_luong: so nguyen sau "SL:"
+        so_luong = ""
+        if sl_idx != -1:
+            after_sl = item[sl_idx + 3:]
+            m = re.match(r"\s*(\d+)", after_sl)
+            if m:
+                so_luong = m.group(1)
+
+        if ten_san_pham or so_luong:
+            products.append(
+                {
+                    "ten_san_pham": ten_san_pham,
+                    "so_luong": so_luong,
+                    "raw_line": item,
+                }
+            )
+
+    return {"ngay_dat_hang": ngay_dat_hang, "products": products}
+
 
 # ============================================================================
 # TikTok Shop table detection (pdfplumber extract_tables + words by y + text)
@@ -742,20 +826,21 @@ def detect_shopee_spx_block(text: str, page_idx: int = 0) -> DetectedProductTabl
     """Phát hiện khối 'Nội dung hàng' trong text PDF Shopee/SPX.
 
     Trả về DetectedProductTable(source="shopee_spx", ...) hoặc None.
+    Mỗi row có các trường: ten_san_pham, so_luong, raw_line.
     """
     if not text:
         return None
 
-    # Chuẩn hóa chỉ để tìm vị trí bắt đầu / kết thúc
+    # Xac dinh co ton tai khoi "Noi dung hang" (de tra None neu khong co).
     norm_for_search = text.replace("\ufeff", " ")
     norm_for_search = re.sub(r"\s+", " ", norm_for_search)
 
-    # Tìm vị trí bắt đầu "Nội dung hàng" (không dấu)
+    # Tim vi tri bat dau "Noi dung hang" (khong dau)
     start_marker_norm = _strip_diacritics("Noi dung hang").lower()
     text_norm = _strip_diacritics(norm_for_search.lower())
     start_pos = text_norm.find(start_marker_norm)
     if start_pos == -1:
-        # Thử tìm linh hoạt (khoảng trắng giữa các ký tự)
+        # Thu tim linh khoang (khoang trang giua cac ky tu)
         marker_chars = [c for c in start_marker_norm if c != " "]
         pattern = r"\s*".join(re.escape(c) for c in marker_chars)
         m = re.search(pattern, text_norm, flags=re.IGNORECASE)
@@ -763,49 +848,42 @@ def detect_shopee_spx_block(text: str, page_idx: int = 0) -> DetectedProductTabl
             return None
         start_pos = m.start()
 
-    # Lấy đoạn văn bản từ vị trí bắt đầu (dùng text gốc để giữ xuống dòng)
-    section = text[start_pos:]
-
-    # Tìm vị trí kết thúc tại các mốc dừng (so sánh sau khi chuẩn hóa)
-    end_pos = len(section)
-    section_norm = _strip_diacritics(section.lower())
-    section_norm = re.sub(r"\s+", " ", section_norm)
-    for marker in SHOPEE_END_MARKERS:
-        marker_norm = _strip_diacritics(marker.lower())
-        pos = section_norm.find(marker_norm)
-        if pos != -1 and pos < end_pos:
-            end_pos = pos
-
-    # Cắt đoạn nội dung hàng (dùng text gốc để giữ xuống dòng)
-    content_section = section[:end_pos].strip()
-    if not content_section:
+    # Bo tach cac san pham va ngay dat hang tu toan bo text
+    parsed = parse_shopee_products(text)
+    products = parsed.get("products", [])
+    if not products:
         return None
 
-    # Tách thành các dòng, chuẩn hóa mỗi dòng riêng (không trộn cột)
-    lines = content_section.split("\n")
-    rows: list[dict] = []
+    # Xac dinh header (dong "Tong SL...") neu co
     header = None
-    for line in lines:
-        line = line.strip()
-        if not line:
-            continue
-        line_norm = _norm_cell(line)
-        if not line_norm:
-            continue
+    for p in products:
+        line_norm = _norm_cell(p.get("raw_line", ""))
         if _strip_diacritics("tong sl") in _strip_diacritics(line_norm.lower()):
             header = line_norm
-            continue
-        # Gán làm 1 row sản phẩm
-        rows.append({"raw_line": line_norm})
+            break
 
-    raw_section = content_section
-    return DetectedProductTable(
+    rows: list[dict] = []
+    for p in products:
+        rows.append(
+            {
+                "ten_san_pham": p.get("ten_san_pham", ""),
+                "so_luong": p.get("so_luong", ""),
+                "raw_line": p.get("raw_line", ""),
+            }
+        )
+
+    # Luu ngay dat hang vao bang de handler su dung
+    ngay_dat_hang = parsed.get("ngay_dat_hang", "") or ""
+    raw_section = "\n".join(p.get("raw_line", "") for p in products)
+    result = DetectedProductTable(
         source="shopee_spx",
         page=page_idx,
         headers=[header] if header else [],
         rows=rows,
         raw_section=raw_section,
     )
+    result._order_date = ngay_dat_hang
+    return result
 
 
 # ============================================================================

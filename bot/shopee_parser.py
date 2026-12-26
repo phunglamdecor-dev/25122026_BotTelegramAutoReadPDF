@@ -1,5 +1,6 @@
 import html
 import logging
+import re
 
 logger = logging.getLogger(__name__)
 
@@ -98,15 +99,19 @@ def format_tiktok_shop_message(rows: list[dict], order_date: str = "") -> str:
 
 
 def _convert_date_to_ddmmyyyy(date_str: str) -> str:
-    """Chuyen dinh dang ngay tu YYYY-MM-DD sang DD/MM/YYYY.
+    """Chuyen dinh dang ngay sang DD/MM/YYYY.
 
+    Ho tro:
+      - YYYY-MM-DD (TikTok) -> DD/MM/YYYY
+      - DD-MM-YYYY (Shopee) -> DD/MM/YYYY
     Neu da la DD/MM/YYYY hoac khong khop thi tra lai nguyen van.
     """
-    import re
-
     m = re.match(r"^(\d{4})-(\d{2})-(\d{2})$", date_str or "")
     if m:
         return "%s/%s/%s" % (m.group(3), m.group(2), m.group(1))
+    m = re.match(r"^(\d{2})-(\d{2})-(\d{4})$", date_str or "")
+    if m:
+        return "%s/%s/%s" % (m.group(1), m.group(2), m.group(3))
     return date_str or ""
 
 
@@ -119,7 +124,6 @@ def extract_order_date(text: str) -> str:
     """
     if not text:
         return ""
-    import re
 
     norm = normalize_pdf_text(text)
     # Tim nhan "Thoi gian dat hang:" (khong dau de ro buoc voi text bi sac)
@@ -150,4 +154,68 @@ def extract_order_date(text: str) -> str:
         if re.search(r"\d", candidate):
             return candidate
     return ""
+
+
+def extract_shopee_order_date(text: str) -> str:
+    """Trich xuat ngay dat hang tu text PDF Shopee/SPX.
+
+    Tim nhan "Ngay dat hang:" va lay ngay dinh dang DD-MM-YYYY,
+    chuyen ve DD/MM/YYYY. Neu khong tim thay tra ve chuoi rong.
+    """
+    if not text:
+        return ""
+    norm = normalize_pdf_text(text)
+    norm_lower = norm.lower()
+    marker = "ngay dat hang:"
+    idx = norm_lower.find(marker)
+    if idx == -1:
+        return ""
+    after = norm[idx + len(marker):]
+    date_match = re.search(r"(\d{2})-(\d{2})-(\d{4})", after)
+    if date_match:
+        return "%s/%s/%s" % (
+            date_match.group(1),
+            date_match.group(2),
+            date_match.group(3),
+        )
+    return ""
+
+
+def format_shopee_message(
+    products: list[dict], order_date: str = ""
+) -> str:
+    """Format danh sach san pham Shopee/SPX thanh tin nhan phan hoi (HTML).
+
+    Mau:
+        <b>Ng\u00e0y : <ngay dat hang (DD/MM/YYYY)></b>
+
+        <b>S\u1ea3n Ph\u1ea9m 1 :</b>
+                T\u00ean S\u1ea3n Ph\u1ea9m :  <ten (da escape HTML, giu ||)>
+                 So Luong : <so luong (da escape HTML)>
+        <b>S\u1ea3n Ph\u1ea9m 2 :</b>
+                ...
+
+    Moi san pham co ten_san_pham va so_luong. Giu nguyen ky tu dac biet (||).
+    Escape HTML cho ten va so luong de tranh loi Telegram 400 Bad Request.
+    Neu products trong tra ve chuoi rong.
+    Neu khong tim thay ngay dat hang thi trong sau dau ":" trong the <b>.
+    """
+    if not products:
+        return ""
+
+    display_date = _convert_date_to_ddmmyyyy(order_date)
+
+    lines: list[str] = []
+    lines.append("<b>Ng\u00e0y : %s</b>" % display_date)
+    lines.append("")  # dong trang giua ngay va khoi san pham dau tien
+    for idx, p in enumerate(products, start=1):
+        ten = html.escape(
+            normalize_pdf_text(p.get("ten_san_pham", "") or ""), quote=False
+        )
+        sl = html.escape((p.get("so_luong") or "").strip(), quote=False)
+        lines.append("<b>S\u1ea3n Ph\u1ea9m %d :</b>" % idx)
+        lines.append("        T\u00ean S\u1ea3n Ph\u1ea9m :  %s" % ten)
+        lines.append("        S\u1ed1 L\u01b0\u1ee3ng : %s" % sl)
+    return "\n".join(lines)
+
 

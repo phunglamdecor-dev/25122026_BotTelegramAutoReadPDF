@@ -9,7 +9,9 @@ from bot.shopee_parser import (
     normalize_pdf_text,
     split_text_for_telegram,
     format_tiktok_shop_message,
+    format_shopee_message,
     extract_order_date,
+    extract_shopee_order_date,
 )
 from bot.table_detector import (
     detect_shopee_spx_block,
@@ -17,6 +19,7 @@ from bot.table_detector import (
     detect_tiktok_shop_tables,
     detect_tiktok_shop_all_pages,
     merge_tiktok_tables,
+    parse_shopee_products,
     _extract_order_id_from_words,
     _row_signature,
     _norm_cell,
@@ -226,6 +229,200 @@ def test_detect_shopee_spx_returns_none_when_no_block():
     result = detect_shopee_spx_block(text, page_idx=0)
     assert result is None, f"Phai tra ve None, nhan duoc: {result}"
     print("PASS: test_detect_shopee_spx_returns_none_when_no_block")
+
+
+# ============================================================================
+# Test parse_shopee_products (bo tach san pham Shopee/SPX)
+# ============================================================================
+
+SHOPEE_ORDER_261225TB3ANP5K = """
+Ma van don: 261225TB3ANP5K
+Nguoi gui: Shopee Express
+Dia chi: Quan 1, TP Ho Chi Minh
+
+Noi dung hang (Tong SL san pham: 1)
+1. D\u00e2y \u0110u\u00f4i Ch\u00f4n ... ||3 D\u00e2y Kim Tuy\u1eb9n 2m, SL: 1 Ngay dat hang: 25-12-2026
+
+Nguoi gui phai cam ket
+Tien thu nguoi nhan: 0 VND
+"""
+
+
+def test_parse_shopee_products_single():
+    """Kiem tra bo tach 1 san pham Shopee (ma don 261225TB3ANP5K)."""
+    parsed = parse_shopee_products(SHOPEE_ORDER_261225TB3ANP5K)
+    assert parsed["ngay_dat_hang"] == "25/12/2026", f"Ngay sai: {parsed['ngay_dat_hang']!r}"
+    assert len(parsed["products"]) == 1, f"Phai co 1 san pham, nhan {len(parsed['products'])}"
+    p = parsed["products"][0]
+    assert p["ten_san_pham"] == "||3 D\u00e2y Kim Tuy\u1eb9n 2m", f"Ten sai: {p['ten_san_pham']!r}"
+    assert p["so_luong"] == "1", f"So luong sai: {p['so_luong']!r}"
+    print("PASS: test_parse_shopee_products_single")
+
+
+def test_parse_shopee_products_multiple():
+    """Kiem tra bo tach nhieu san pham ("1.", "2."), khong bi ghi de."""
+    text = """
+Noi dung hang (Tong SL san pham: 2)
+1. San pham A ||SPA-001, SL: 3
+2. San pham B ||SPB-002, SL: 5
+
+Ngay dat hang: 25-12-2026
+"""
+    parsed = parse_shopee_products(text)
+    assert parsed["ngay_dat_hang"] == "25/12/2026", f"Ngay sai: {parsed['ngay_dat_hang']!r}"
+    assert len(parsed["products"]) == 2, f"Phai co 2 san pham, nhan {len(parsed['products'])}"
+    assert parsed["products"][0]["ten_san_pham"] == "||SPA-001", f"Ten 1 sai: {parsed['products'][0]['ten_san_pham']!r}"
+    assert parsed["products"][0]["so_luong"] == "3", f"So luong 1 sai: {parsed['products'][0]['so_luong']!r}"
+    assert parsed["products"][1]["ten_san_pham"] == "||SPB-002", f"Ten 2 sai: {parsed['products'][1]['ten_san_pham']!r}"
+    assert parsed["products"][1]["so_luong"] == "5", f"So luong 2 sai: {parsed['products'][1]['so_luong']!r}"
+    # 2 san pham khong bi ghi de (ten khac nhau)
+    assert parsed["products"][0]["ten_san_pham"] != parsed["products"][1]["ten_san_pham"]
+    print("PASS: test_parse_shopee_products_multiple")
+
+
+def test_parse_shopee_products_fallback_no_pipe():
+    """Kiem tra fallback ten san pham khi khong co "||" (lay doan truoc SL:)."""
+    text = """
+Noi dung hang
+1. San pham khong pipe, SL: 4
+
+Ngay dat hang: 01-01-2026
+"""
+    parsed = parse_shopee_products(text)
+    assert len(parsed["products"]) == 1, f"Phai co 1 san pham, nhan {len(parsed['products'])}"
+    assert parsed["products"][0]["ten_san_pham"] == "San pham khong pipe", f"Ten fallback sai: {parsed['products'][0]['ten_san_pham']!r}"
+    assert parsed["products"][0]["so_luong"] == "4", f"So luong sai: {parsed['products'][0]['so_luong']!r}"
+    print("PASS: test_parse_shopee_products_fallback_no_pipe")
+
+
+def test_parse_shopee_products_no_block():
+    """Kiem tra tra ve products rong neu khong co 'Noi dung hang'."""
+    parsed = parse_shopee_products("Chao mung ban den voi cua hang abc")
+    assert parsed["ngay_dat_hang"] == ""
+    assert parsed["products"] == []
+    print("PASS: test_parse_shopee_products_no_block")
+
+
+# ============================================================================
+# Test extract_shopee_order_date
+# ============================================================================
+
+def test_extract_shopee_order_date_ddmmyyyy():
+    """Kiem tra trich xuat ngay dinh dang DD-MM-YYYY -> DD/MM/YYYY."""
+    text = "Ngay dat hang: 25-12-2026"
+    assert extract_shopee_order_date(text) == "25/12/2026", extract_shopee_order_date(text)
+    print("PASS: test_extract_shopee_order_date_ddmmyyyy")
+
+
+def test_extract_shopee_order_date_not_found():
+    """Kiem tra tra ve chuoi rong neu khong co ngay dat hang."""
+    assert extract_shopee_order_date("Khong co ngay nao") == ""
+    assert extract_shopee_order_date("") == ""
+    assert extract_shopee_order_date(None) == ""
+    print("PASS: test_extract_shopee_order_date_not_found")
+
+
+# ============================================================================
+# Test format_shopee_message (HTML)
+# ============================================================================
+
+def test_format_shopee_message_single():
+    """Kiem tra format 1 san pham Shopee: the <b> ngay, 'San Pham 1 :', thu nghich."""
+    products = [
+        {"ten_san_pham": "||3 D\u00e2y Kim Tuy\u1eb9n 2m", "so_luong": "1"}
+    ]
+    out = format_shopee_message(products, order_date="2026-12-25")
+    lines = out.split("\n")
+    assert lines[0] == "<b>Ng\u00e0y : 25/12/2026</b>", f"Dong ngay sai: {lines[0]!r}"
+    assert lines[1] == "", f"Dong 2 phai trong: {lines[1]!r}"
+    assert lines[2] == "<b>S\u1ea3n Ph\u1ea9m 1 :</b>", f"Dong 3 sai: {lines[2]!r}"
+    assert lines[3] == "        T\u00ean S\u1ea3n Ph\u1ea9m :  ||3 D\u00e2y Kim Tuy\u1eb9n 2m", f"Dong 4 sai: {lines[3]!r}"
+    assert lines[4] == "        S\u1ed1 L\u01b0\u1ee3ng : 1", f"Dong 5 sai: {lines[4]!r}"
+    assert "<b>Ng\u00e0y :" in out, f"Thieu the <b> ngay: {out!r}"
+    assert "<b>S\u1ea3n Ph\u1ea9m 1 :</b>" in out, f"Thieu the <b> san pham: {out!r}"
+    print("PASS: test_format_shopee_message_single")
+
+
+def test_format_shopee_message_multiple():
+    """Kiem tra format nhieu san pham Shopee: thu tu, khong bi ghi de."""
+    products = [
+        {"ten_san_pham": "||SPA-001", "so_luong": "3"},
+        {"ten_san_pham": "||SPB-002", "so_luong": "5"},
+    ]
+    out = format_shopee_message(products, order_date="2026-10-02")
+    lines = out.split("\n")
+    assert lines[0] == "<b>Ng\u00e0y : 02/10/2026</b>", f"Dong ngay sai: {lines[0]!r}"
+    assert lines[1] == "", f"Dong 2 phai trong: {lines[1]!r}"
+    assert lines[2] == "<b>S\u1ea3n Ph\u1ea9m 1 :</b>", f"Dong 3 sai: {lines[2]!r}"
+    assert lines[3] == "        T\u00ean S\u1ea3n Ph\u1ea9m :  ||SPA-001", f"Dong 4 sai: {lines[3]!r}"
+    assert lines[4] == "        S\u1ed1 L\u01b0\u1ee3ng : 3", f"Dong 5 sai: {lines[4]!r}"
+    assert lines[5] == "<b>S\u1ea3n Ph\u1ea9m 2 :</b>", f"Dong 6 sai: {lines[5]!r}"
+    assert lines[6] == "        T\u00ean S\u1ea3n Ph\u1ea9m :  ||SPB-002", f"Dong 7 sai: {lines[6]!r}"
+    assert lines[7] == "        S\u1ed1 L\u01b0\u1ee3ng : 5", f"Dong 8 sai: {lines[7]!r}"
+    # Thu tu dung va 2 san pham khong bi ghi de
+    assert lines[2] == "<b>S\u1ea3n Ph\u1ea9m 1 :</b>"
+    assert lines[5] == "<b>S\u1ea3n Ph\u1ea9m 2 :</b>"
+    assert lines[3] != lines[6], "2 ten san pham phai khac nhau"
+    print("PASS: test_format_shopee_message_multiple")
+
+
+def test_format_shopee_message_empty_products():
+    """Kiem tra products trong tra ve chuoi rong."""
+    assert format_shopee_message([]) == ""
+    assert format_shopee_message(None) == ""
+    print("PASS: test_format_shopee_message_empty_products")
+
+
+def test_format_shopee_message_escape_html():
+    """Kiem tra escape HTML cho ten san pham chua <, >, & (tranh loi Telegram 400)."""
+    products = [
+        {"ten_san_pham": "<b>SP</b> & <i>X</i>", "so_luong": "1"},
+    ]
+    out = format_shopee_message(products, order_date="2026-12-25")
+    assert "&lt;b&gt;SP&lt;/b&gt; &amp; &lt;i&gt;X&lt;/i&gt;" in out, f"Chua escape HTML: {out!r}"
+    # The <b> the hien cua formatter phai van con nguyen van (khong bi escape lan 2)
+    assert out.startswith("<b>Ng\u00e0y :"), f"Dau dau phai la the <b>: {out!r}"
+    assert "<b>S\u1ea3n Ph\u1ea9m 1 :</b>" in out, f"Thieu the <b> san pham: {out!r}"
+    print("PASS: test_format_shopee_message_escape_html")
+
+
+def test_detect_shopee_spx_block_structured():
+    """Kiem tra detect_shopee_spx_block tra ve row co ten_san_pham/so_luong."""
+    result = detect_shopee_spx_block(SAMPLE_SHOPEE_TEXT, page_idx=0)
+    assert result is not None, "Phai phat hien Shopee/SPX"
+    assert result.source == "shopee_spx", f"Source sai: {result.source}"
+    assert len(result.rows) == 2, f"Phai co 2 hang, nhan {len(result.rows)}"
+    assert result.rows[0]["ten_san_pham"].startswith("||3 D"), f"Ten dau sai: {result.rows[0]['ten_san_pham']!r}"
+    assert "Kim" in result.rows[0]["ten_san_pham"], f"Ten dau thieu Kim: {result.rows[0]['ten_san_pham']!r}"
+    assert result.rows[0]["ten_san_pham"].endswith("2m"), f"Ten dau khong ket thuc 2m: {result.rows[0]['ten_san_pham']!r}"
+    assert result.rows[0]["so_luong"] == "2", f"So luong sai: {result.rows[0]['so_luong']!r}"
+    assert result.rows[1]["ten_san_pham"] == "||Keo van phong 17cm", f"Ten 2 sai: {result.rows[1]['ten_san_pham']!r}"
+    assert result.rows[1]["so_luong"] == "1", f"So luong 2 sai: {result.rows[1]['so_luong']!r}"
+    # Giu nguyen raw_line de thue luc cu (kiem tra cac dau hieu ASCII de tran nguyen unicode)
+    assert "D\u00e2y" in result.rows[0]["raw_line"], f"raw_line thieu Day: {result.rows[0]['raw_line']!r}"
+    assert "SL: 2" in result.rows[0]["raw_line"], f"raw_line thieu SL: {result.rows[0]['raw_line']!r}"
+    print("PASS: test_detect_shopee_spx_block_structured")
+
+
+# ============================================================================
+# Test format_shopee_message cuoi cung (detect + format)
+# ============================================================================
+
+def test_detect_and_format_shopee_message():
+    """Kiem tra cuoi cung: detect_shopee_spx_block + format_shopee_message xuat dung mau HTML."""
+    result = detect_shopee_spx_block(SHOPEE_ORDER_261225TB3ANP5K, page_idx=0)
+    assert result.source == "shopee_spx"
+    assert len(result.rows) == 1
+    out = format_shopee_message(
+        result.rows, order_date=getattr(result, "_order_date", "")
+    )
+    lines = out.split("\n")
+    assert lines[0] == "<b>Ng\u00e0y : 25/12/2026</b>", f"Dong 1 sai: {lines[0]!r}"
+    assert lines[1] == "", f"Dong 2 phai trong: {lines[1]!r}"
+    assert lines[2] == "<b>S\u1ea3n Ph\u1ea9m 1 :</b>", f"Dong 3 sai: {lines[2]!r}"
+    assert lines[3] == "        T\u00ean S\u1ea3n Ph\u1ea9m :  ||3 D\u00e2y Kim Tuy\u1eb9n 2m", f"Dong 4 sai: {lines[3]!r}"
+    assert lines[4] == "        S\u1ed1 L\u01b0\u1ee3ng : 1", f"Dong 5 sai: {lines[4]!r}"
+    print("PASS: test_detect_and_format_shopee_message")
 
 
 # ============================================================================
@@ -877,4 +1074,16 @@ if __name__ == "__main__":
     test_extract_order_date_dmy()
     test_extract_order_date_not_found()
     test_extract_order_date_from_real_pdf()
+    test_parse_shopee_products_single()
+    test_parse_shopee_products_multiple()
+    test_parse_shopee_products_fallback_no_pipe()
+    test_parse_shopee_products_no_block()
+    test_extract_shopee_order_date_ddmmyyyy()
+    test_extract_shopee_order_date_not_found()
+    test_format_shopee_message_single()
+    test_format_shopee_message_multiple()
+    test_format_shopee_message_empty_products()
+    test_format_shopee_message_escape_html()
+    test_detect_shopee_spx_block_structured()
+    test_detect_and_format_shopee_message()
     print("\nTat ca test da thuc hien thanh cong!")
