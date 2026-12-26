@@ -17,6 +17,7 @@ config.json
 
 # Trash / backup (khong commit)
 _trash/
+trash/
 
 # Logs (chi luu local, khong commit)
 logs/
