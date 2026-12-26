@@ -11,6 +11,7 @@ from telegram.ext import (
 from bot import config
 from bot.logger import logger, log_bot_start, log_bot_stop
 from bot.handlers import handle_document, error_handler
+from bot.scheduler import run_scheduler_job
 
 
 def build_application():
@@ -40,6 +41,10 @@ def build_application():
 
     # Error handler toan cuc
     application.add_error_handler(error_handler)
+
+    # Lich hen gui tin chao ngay hang ngay (chay cung voi polling, moi phut)
+    if application.job_queue is not None:
+        application.job_queue.run_repeating(run_scheduler_job, interval=60, first=10)
 
     return application
 

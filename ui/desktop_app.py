@@ -26,7 +26,7 @@ import os
 import re
 import sys
 import traceback
-from datetime import datetime
+from datetime import datetime, time
 from pathlib import Path
 from typing import Optional
 
@@ -68,6 +68,7 @@ from PySide6.QtWidgets import (
     QFileDialog,
     QFormLayout,
     QFrame,
+    QGridLayout,
     QHBoxLayout,
     QHeaderView,
     QLabel,
@@ -80,6 +81,7 @@ from PySide6.QtWidgets import (
     QTableWidgetItem,
     QTabWidget,
     QTextEdit,
+    QTimeEdit,
     QToolButton,
     QVBoxLayout,
     QWidget,
@@ -152,7 +154,7 @@ from bot.shopee_parser import (
 from bot.table_detector import detect_product_table, get_source_label
 
 from ui.worker import PdfParseWorker, ParseResult
-from ui.config_manager import AppConfig
+from ui.config_manager import AppConfig, BotStateConfig
 from ui.tray_manager import TrayManager
 from ui.autostart import is_autostart_enabled, enable_autostart, disable_autostart
 from ui.bot_runner import BotRunner
@@ -341,6 +343,9 @@ class DesktopApp(QMainWindow):
         self.dry_run = self.config.get("dry_run", DRY_RUN_DEFAULT)
         self.no_bot = no_bot
 
+        # Trạng thái hen gio gui tin chao
+        self.sched_state = BotStateConfig()
+
         # Trạng thái
         self._results: list[ParseResult] = []
         self._workers: list[QThread] = []
@@ -366,6 +371,7 @@ class DesktopApp(QMainWindow):
         self._parse_error.connect(self._on_parse_error)
 
         self._build_ui()
+        self._load_sched_state_to_ui()
         self._apply_window_size()
         self._refresh_ui_state()
 
@@ -629,6 +635,61 @@ class DesktopApp(QMainWindow):
             "QTextEdit { padding: 10px; border: none; background: #ffffff; }"
         )
         self.tabs.addTab(self.txt_raw_text, "Raw Text")
+
+        # === Tab Lich gui (Scheduler) ===
+        self.scheduler_tab = QWidget()
+        sched_lay = QVBoxLayout(self.scheduler_tab)
+        sched_lay.setContentsMargins(12, 12, 12, 12)
+        sched_lay.setSpacing(10)
+
+        # Form grid
+        form = QGridLayout()
+        form.setSpacing(8)
+
+        self.chk_sched_enabled = QCheckBox("Bật gửi tin chào ngày hàng ngày")
+        self.chk_sched_enabled.setChecked(False)
+        form.addWidget(self.chk_sched_enabled, 0, 0, 1, 2)
+
+        form.addWidget(QLabel("Giờ gửi (HH:MM):"), 1, 0)
+        self.time_sched = QTimeEdit()
+        self.time_sched.setDisplayFormat("HH:mm")
+        self.time_sched.setTime(time(6, 30))
+        form.addWidget(self.time_sched, 1, 1)
+
+        form.addWidget(QLabel("Chat ID đích:"), 2, 0)
+        self.edit_sched_chat_id = QLineEdit()
+        self.edit_sched_chat_id.setPlaceholderText(
+            "Nhập Chat ID nhóm (số), ví dụ: -1001234567890"
+        )
+        form.addWidget(self.edit_sched_chat_id, 2, 1)
+
+        self.btn_sched_test = QPushButton("Gửi thử ngay")
+        self.btn_sched_test.clicked.connect(self._send_sched_test_now)
+        self.btn_sched_test.setMinimumWidth(110)
+        form.addWidget(self.btn_sched_test, 2, 2)
+
+        self.chk_sched_catchup = QCheckBox(
+            "Gửi bù trong ngày nếu mở máy sau giờ hẹn"
+        )
+        self.chk_sched_catchup.setChecked(True)
+        form.addWidget(self.chk_sched_catchup, 3, 0, 1, 2)
+
+        sched_lay.addLayout(form)
+
+        self.lbl_sched_status = QLabel("")
+        self.lbl_sched_status.setStyleSheet(
+            "color: #757575; font-size: 12px;"
+        )
+        sched_lay.addWidget(self.lbl_sched_status)
+
+        sched_lay.addStretch(1)
+
+        self.btn_sched_save = QPushButton("Lưu cấu hình")
+        self.btn_sched_save.clicked.connect(self._save_sched_config)
+        self.btn_sched_save.setMinimumWidth(120)
+        sched_lay.addWidget(self.btn_sched_save, 0, Qt.AlignmentFlag.AlignLeft)
+
+        self.tabs.addTab(self.scheduler_tab, "Lịch gửi")
 
         self.tabs.setEnabled(False)
         layout.addWidget(self.tabs, stretch=1)
@@ -1063,6 +1124,100 @@ class DesktopApp(QMainWindow):
                 QMessageBox.information(self, "Gui thanh cong", "Da gui tin nhan len Telegram.")
                 self.lbl_status.setText("Da gui thu len Telegram")
                 self._refresh_summary()
+            else:
+                QMessageBox.warning(
+                    self, "Gui that bai",
+                    f"Telegram tra ve loi {resp.status_code}: {resp.text[:200]}"
+                )
+        except Exception as exc:  # noqa: BLE001
+            QMessageBox.critical(self, "Loi gui", str(exc))
+
+    # ------------------------------------------------------------------
+    # Lich hen gui tin chao ngay hang ngay
+    # ------------------------------------------------------------------
+    def _load_sched_state_to_ui(self) -> None:
+        """Nap trang thai hen gio tu bot_state.json len UI."""
+        self.chk_sched_enabled.setChecked(
+            bool(self.sched_state.get("daily_greeting_enabled", False))
+        )
+        t_str = str(self.sched_state.get("daily_greeting_time", "06:30"))
+        try:
+            parts = t_str.split(":")
+            self.time_sched.setTime(time(int(parts[0]), int(parts[1])))
+        except Exception:
+            self.time_sched.setTime(time(6, 30))
+        self.edit_sched_chat_id.setText(
+            str(self.sched_state.get("daily_greeting_target_chat_id", ""))
+        )
+        self.chk_sched_catchup.setChecked(
+            bool(self.sched_state.get("daily_greeting_catchup", True))
+        )
+        last = str(self.sched_state.get("last_daily_greeting_date", ""))
+        if last:
+            self.lbl_sched_status.setText(
+                f"Lan gui cuoi: {last}"
+            )
+        else:
+            self.lbl_sched_status.setText("Chua gui lan nao")
+
+    def _save_sched_config(self) -> None:
+        """Luu cau hinh hen gio vao config/bot_state.json."""
+        self.sched_state.set(
+            "daily_greeting_enabled", self.chk_sched_enabled.isChecked()
+        )
+        t = self.time_sched.time()
+        self.sched_state.set(
+            "daily_greeting_time", f"{t.hour():02d}:{t.minute():02d}"
+        )
+        self.sched_state.set(
+            "daily_greeting_target_chat_id",
+            self.edit_sched_chat_id.text().strip(),
+        )
+        self.sched_state.set(
+            "daily_greeting_catchup", self.chk_sched_catchup.isChecked()
+        )
+        self.sched_state.save()
+        self.lbl_sched_status.setText("Da luu cau hinh hen gio")
+        self.lbl_status.setText("Da luu cau hinh hen gio")
+        from PySide6.QtCore import QTimer
+
+        QTimer.singleShot(2000, lambda: self.lbl_status.setText("San sang"))
+        QTimer.singleShot(2000, lambda: self.lbl_sched_status.setText(""))
+
+    def _send_sched_test_now(self) -> None:
+        """Gui tin chao ngay lap tuc den Chat ID dich (de test)."""
+        target = self.edit_sched_chat_id.text().strip()
+        if not target:
+            QMessageBox.warning(
+                self, "Chua co Chat ID",
+                "Vui long nhap Chat ID nhom/supergroup dich."
+            )
+            return
+        token = self.config.get("telegram_bot_token", "")
+        if not token:
+            QMessageBox.warning(
+                self, "Chua cau hinh token",
+                "Vui long nhap Telegram Bot Token trong bang cau hinh."
+            )
+            return
+        try:
+            import requests
+
+            today = datetime.now().strftime("%d/%m/%Y")
+            message = f"---------------------\n{today}\n---------------------"
+            url = f"https://api.telegram.org/bot{token}/sendMessage"
+            payload = {
+                "chat_id": target,
+                "text": message,
+                "parse_mode": "HTML",
+                "disable_web_page_preview": True,
+            }
+            resp = requests.post(url, json=payload, timeout=15)
+            if resp.status_code == 200:
+                QMessageBox.information(
+                    self, "Gui thanh cong", "Da gui tin chao thuc te len Telegram."
+                )
+                self.lbl_sched_status.setText("Da gui tin chao thuc te")
             else:
                 QMessageBox.warning(
                     self, "Gui that bai",
