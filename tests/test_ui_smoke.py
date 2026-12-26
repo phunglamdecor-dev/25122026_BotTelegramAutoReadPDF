@@ -27,19 +27,50 @@ def test_ui_desktop_app_importable():
     print("PASS: test_ui_desktop_app_importable")
 
 
-def test_ui_config_manager():
-    """Kiểm tra AppConfig import và đọc/ghi cấu hình."""
+def test_ui_config_manager_key_aliases():
+    """Kiểm tra AppConfig map các tên khóa phổ biến (token/bot_token, chat_id/default_chat_id/allowed_chat_ids)."""
     from ui.config_manager import AppConfig  # noqa: F401
     import tempfile, os
-    # Dùng config tạm để kiểm tra giá trị mặc định (không bị ảnh hưởng bởi config.json thật)
+
+    # bot_token + chat_id alias
     tmp = tempfile.NamedTemporaryFile(suffix=".json", delete=False, mode="w", encoding="utf-8")
-    tmp.write("{}")
+    tmp.write('{"bot_token": "999999:XYZ", "chat_id": "999"}')
     tmp.close()
     config = AppConfig(tmp.name)
-    assert config.get("dry_run") is True
+    assert config.get("telegram_bot_token") == "999999:XYZ", config.get("telegram_bot_token")
+    assert config.get("telegram_chat_id") == "999", config.get("telegram_chat_id")
+    assert config.is_configured is True
+    os.unlink(tmp.name)
+
+    # token + default_chat_id alias
+    tmp = tempfile.NamedTemporaryFile(suffix=".json", delete=False, mode="w", encoding="utf-8")
+    tmp.write('{"token": "111111:ABC", "default_chat_id": "555"}')
+    tmp.close()
+    config = AppConfig(tmp.name)
+    assert config.get("telegram_bot_token") == "111111:ABC", config.get("telegram_bot_token")
+    assert config.get("telegram_chat_id") == "555", config.get("telegram_chat_id")
+    assert config.is_configured is True
+    os.unlink(tmp.name)
+
+    # allowed_chat_ids list alias -> lay phan tu dau
+    tmp = tempfile.NamedTemporaryFile(suffix=".json", delete=False, mode="w", encoding="utf-8")
+    tmp.write('{"bot_token": "222222:DEF", "allowed_chat_ids": ["100", "200", "300"]}')
+    tmp.close()
+    config = AppConfig(tmp.name)
+    assert config.get("telegram_bot_token") == "222222:DEF", config.get("telegram_bot_token")
+    assert config.get("telegram_chat_id") == "100", config.get("telegram_chat_id")
+    assert config.is_configured is True
+    os.unlink(tmp.name)
+
+    # Placeholder token -> not configured
+    tmp = tempfile.NamedTemporaryFile(suffix=".json", delete=False, mode="w", encoding="utf-8")
+    tmp.write('{"telegram_bot_token": "123456:ABC-DEF1234ghIkl-zyx57W2v1u123ew11", "telegram_chat_id": "123"}')
+    tmp.close()
+    config = AppConfig(tmp.name)
     assert config.is_configured is False
     os.unlink(tmp.name)
-    print("PASS: test_ui_config_manager")
+
+    print("PASS: test_ui_config_manager_key_aliases")
 
 
 def test_ui_autostart_logic():
@@ -86,7 +117,7 @@ def test_shopee_order_date_strict():
 
 if __name__ == "__main__":
     test_ui_desktop_app_importable()
-    test_ui_config_manager()
+    test_ui_config_manager_key_aliases()
     test_ui_autostart_logic()
     test_tiktok_formatter_unchanged()
     test_shopee_formatter_unchanged()

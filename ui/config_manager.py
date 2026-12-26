@@ -3,13 +3,24 @@
 from __future__ import annotations
 
 import json
+import logging
 import os
 from pathlib import Path
 from typing import Any
 
+logger = logging.getLogger(__name__)
+
 
 class AppConfig:
-    """Lưu và đọc cấu hình ứng dụng desktop từ file JSON."""
+    """Lưu và đọc cấu hình ứng dụng desktop từ file JSON.
+
+    Luôn resolve đường dẫn config.json theo thư mục gốc của app (tuyệt đối),
+    không phụ thuộc working directory khi chạy qua Windows autostart.
+    Hỗ trợ map các tên khóa phổ biến:
+      - token / bot_token -> telegram_bot_token
+      - chat_id / default_chat_id / allowed_chat_ids -> telegram_chat_id
+    Không ghi log token/secret.
+    """
 
     DEFAULT_CONFIG = {
         "telegram_bot_token": "",
@@ -20,9 +31,13 @@ class AppConfig:
         "window_height": 700,
     }
 
+    # Tên khóa thay thế -> tên chuẩn
+    _TOKEN_ALIASES = ("token", "bot_token", "telegram_bot_token")
+    _CHAT_ID_ALIASES = ("chat_id", "default_chat_id", "allowed_chat_ids", "telegram_chat_id")
+
     def __init__(self, config_path: str | None = None):
         if config_path is None:
-            # Luôn resolve theo thư mục gốc của app
+            # Luôn resolve theo thư mục gốc của app (ui/ -> ../)
             project_root = Path(__file__).resolve().parent.parent
             config_path = project_root / "config.json"
         self.config_path = Path(config_path)
@@ -34,9 +49,37 @@ class AppConfig:
             if self.config_path.exists():
                 with open(self.config_path, "r", encoding="utf-8-sig") as f:
                     data = json.load(f)
-                self._data.update(data)
+                self._merge_aliases(data)
         except Exception:
             self._data = dict(self.DEFAULT_CONFIG)
+
+    def _merge_aliases(self, data: dict[str, Any]) -> None:
+        """Gộp dữ liệu từ các khóa thay thế vào tên chuẩn, không ghi log token."""
+        # Token: ưu tiên khóa chuẩn, sau đó các alias
+        token = self._data.get("telegram_bot_token", "")
+        for alias in self._TOKEN_ALIASES:
+            val = data.get(alias)
+            if val:
+                token = val
+                break
+        self._data["telegram_bot_token"] = token or ""
+
+        # Chat ID: ưu tiên khóa chuẩn, sau đó các alias. Nếu là list thì lấy phần tử đầu.
+        chat_id = self._data.get("telegram_chat_id", "")
+        for alias in self._CHAT_ID_ALIASES:
+            val = data.get(alias)
+            if val:
+                if isinstance(val, list):
+                    val = val[0] if val else ""
+                if val:
+                    chat_id = str(val)
+                    break
+        self._data["telegram_chat_id"] = chat_id or ""
+
+        # Các khóa khác giữ nguyên
+        for key, val in data.items():
+            if key not in self._TOKEN_ALIASES and key not in self._CHAT_ID_ALIASES:
+                self._data[key] = val
 
     def save(self) -> None:
         try:
@@ -56,4 +99,8 @@ class AppConfig:
     def is_configured(self) -> bool:
         token = self.get("telegram_bot_token", "")
         chat_id = self.get("telegram_chat_id", "")
-        return bool(token and chat_id and token != "123456:ABC-DEF1234ghIkl-zyx57W2v1u123ew11")
+        return bool(
+            token
+            and chat_id
+            and token != "123456:ABC-DEF1234ghIkl-zyx57W2v1u123ew11"
+        )
