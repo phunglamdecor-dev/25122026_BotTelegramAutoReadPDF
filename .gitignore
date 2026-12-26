@@ -19,6 +19,9 @@ config.json
 _trash/
 trash/
 
+# Bot runtime lockfile (chay dong, khong commit)
+.bot_run.lock
+
 # Logs (chi luu local, khong commit)
 logs/
 
