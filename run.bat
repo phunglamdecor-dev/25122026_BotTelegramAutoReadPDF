@@ -2,134 +2,78 @@
 chcp 65001 >nul
 setlocal enabledelayedexpansion
 
+REM Luon fix thu muc lam viech ve goc repo (tuyet doi, khong phu thuoc CWD khi autostart)
+cd /d "%~dp0"
+
 set "PROJECT_DIR=%~dp0"
-set "VENV_PY=%PROJECT_DIR%.venv\Scripts\python.exe"
-set "REQUIREMENTS=%PROJECT_DIR%requirements.txt"
-set "CONFIG_FILE=%PROJECT_DIR%config.json"
-set "CONFIG_EXAMPLE=%PROJECT_DIR%config.example.json"
-set "ENV_FILE=%PROJECT_DIR%.env"
-set "MAIN=%PROJECT_DIR%main.py"
-set "DASHBOARD=%PROJECT_DIR%bot\dashboard.py"
+set "UI_APP=%PROJECT_DIR%ui\desktop_app.py"
 
-echo =========================================
-echo   TELEGRAM PDF SUMMARY BOT
-echo =========================================
-echo.
+REM Tim python trong venv cua repo (.venv hoac venv), uu tien pythonw de khong mo cua sổ CMD đen
+set "PYTHON_EXE="
+set "PYTHON_EXE_W="
 
-REM Kiem tra python
-where python >nul 2>&1
-if %errorlevel% neq 0 (
-    echo [LOI] Khong tim thay Python tren he thong. Vui long cai dat Python truoc.
-    echo.
-    pause
-    exit /b 1
-)
-
-echo [1/4] Kiem tra mo truong ao (.venv)...
-if not exist "%VENV_PY%" (
-    echo   Chua co venv, dang tao...
-    python -m venv "%PROJECT_DIR%.venv"
-    if %errorlevel% neq 0 (
-        echo [LOI] Tao venv that bai.
-        echo.
-        pause
-        exit /b 1
-    )
-    echo   Da tao venv xong.
+if exist "%PROJECT_DIR%.venv\Scripts\pythonw.exe" (
+    set "PYTHON_EXE_W=%PROJECT_DIR%.venv\Scripts\pythonw.exe"
+    set "PYTHON_EXE=%PROJECT_DIR%.venv\Scripts\python.exe"
+) else if exist "%PROJECT_DIR%.venv\Scripts\python.exe" (
+    set "PYTHON_EXE=%PROJECT_DIR%.venv\Scripts\python.exe"
+) else if exist "%PROJECT_DIR%venv\Scripts\pythonw.exe" (
+    set "PYTHON_EXE_W=%PROJECT_DIR%venv\Scripts\pythonw.exe"
+    set "PYTHON_EXE=%PROJECT_DIR%venv\Scripts\python.exe"
+) else if exist "%PROJECT_DIR%venv\Scripts\python.exe" (
+    set "PYTHON_EXE=%PROJECT_DIR%venv\Scripts\python.exe"
 ) else (
-    echo   Da co venv.
+    set "PYTHON_EXE_W=pythonw.exe"
+    set "PYTHON_EXE=python.exe"
 )
 
-echo [2/4] Cai dat thu vien tu requirements.txt...
-call "%VENV_PY%" -m pip install -r "%REQUIREMENTS%"
-if %errorlevel% neq 0 (
-    echo [LOI] Cai dat thu vien that bai.
+echo =========================================
+echo   BOT TELEGRAM AUTO READ PDF - DESKTOP GUI
+echo =========================================
+echo.
+
+REM Kiem tra ton tai ui\desktop_app.py
+if not exist "%UI_APP%" (
+    echo [LOI] Khong tim thay file giao dien: %UI_APP%
+    echo   Vui long kiem tra lai thu muc ui\ cua repo.
     echo.
     pause
     exit /b 1
 )
-echo   Da cai dat xong thu vien.
 
-echo [3/4] Kiem tra tap tin cau hinh config.json...
-if not exist "%CONFIG_FILE%" (
-    echo   Chua co config.json, dang tao tu config.example.json...
-    if exist "%CONFIG_EXAMPLE%" (
-        copy "%CONFIG_EXAMPLE%" "%CONFIG_FILE%" >nul
-    )
-    echo [CANH BAO] File config.json da duoc tao. Vui long sua de nhap telegram_bot_token.
+REM Kiem tra python co chay duoc khong
+"%PYTHON_EXE%" -c "import sys; print(sys.version)" >nul 2>&1
+if %errorlevel% neq 0 (
+    echo [LOI] Khong chay duoc Python: %PYTHON_EXE%
+    echo   Vui long cai dat Python hoac kiem tra lai mo truong ao.
+    echo.
+    pause
+    exit /b 1
+)
+
+echo [OK] Python: %PYTHON_EXE%
+echo [OK] Giao dien: %UI_APP%
+echo.
+
+REM Chuyen tiep tat ca tham so dong lenh (%*) den ui\desktop_app.py
+REM Mac dinh chay giao dien Windows. Neu can chay an o tray: run.bat --minimized
+echo   Dang khoi dong giao dien Windows...
+echo   (Nhan Ctrl+C de tat neu chay o che do console)
+echo =========================================
+
+REM Uu tien pythonw (khong cua so CMD) neu co; neu khong co thi dung python
+if exist "%PYTHON_EXE_W%" (
+    call "%PYTHON_EXE_W%" "%UI_APP%" %*
 ) else (
-    echo   Da co config.json.
+    call "%PYTHON_EXE%" "%UI_APP%" %*
 )
 
-REM Canh bao neu con file .env cu
-if exist "%ENV_FILE%" (
-    echo [CANH BAO] Con ton tai file .env cu - bo qua, bot doc cau hinh tu config.json.
-)
-
-echo [4/4] Kiem tra cau hinh config.json...
-call "%VENV_PY%" "%PROJECT_DIR%scripts\check_config.py"
 if %errorlevel% neq 0 (
     echo.
+    echo [LOI] Khoi chay giao dien that lua. Xem loi tren de sua loi.
+    echo.
     pause
-    exit /b 1
+    exit /b %errorlevel%
 )
-echo   Cau hinh da kiem tra ok.
 
-REM Kiem tra SUMMARY_LLM_API_KEY (canh bao chi, khong dung dung)
-call "%VENV_PY%" "%PROJECT_DIR%scripts\check_config.py" --check-llm
-
-echo.
-echo   Lua chon chay:
-echo     1) Chay bot (polling)
-echo     2) Chay giao dien giam sat (web dashboard)
-echo     3) Chay ca hai (bot + dashboard)
-echo.
-set /p CHON="Nhap lua chon (1-3): "
-
-if "%CHON%"=="1" goto run_bot
-if "%CHON%"=="2" goto run_dashboard
-if "%CHON%"=="3" goto run_both
-
-echo [LOI] Lua chon khong hop le.
-echo.
-pause
-exit /b 1
-
-:run_bot
-echo.
-echo   Dang chay bot o che do polling.
-echo   Nhan Ctrl+C de dung bot.
-echo =========================================
-call "%VENV_PY%" "%MAIN%"
-echo.
-echo   Bot da dung.
-pause
-goto end
-
-:run_dashboard
-echo.
-echo   Dang chay giao dien giam sat tai http://127.0.0.1:5000
-echo   Nhan Ctrl+C de dung.
-echo =========================================
-call "%VENV_PY%" "%DASHBOARD%"
-echo.
-echo   Dashboard da dung.
-pause
-goto end
-
-:run_both
-echo.
-echo   Dang chay bot va giao dien giam sat.
-echo   Dashboard: http://127.0.0.1:5000
-echo   Nhan Ctrl+C de dung.
-echo =========================================
-start "" "%VENV_PY%" "%DASHBOARD%"
-timeout /t 3 >nul
-call "%VENV_PY%" "%MAIN%"
-echo.
-echo   Bot da dung.
-pause
-goto end
-
-:end
-endlocal
+:endlocal
