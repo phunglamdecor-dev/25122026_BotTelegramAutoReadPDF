@@ -79,6 +79,7 @@ from ui.worker import PdfParseWorker, ParseResult
 from ui.config_manager import AppConfig
 from ui.tray_manager import TrayManager
 from ui.autostart import is_autostart_enabled, enable_autostart, disable_autostart
+from ui.bot_runner import BotRunner
 
 APP_TITLE = "Bot Telegram Auto Read PDF"
 DRY_RUN_DEFAULT = True
@@ -158,7 +159,7 @@ class DesktopApp(QMainWindow):
     _parse_result = Signal(object)
     _parse_error = Signal(str, str)
 
-    def __init__(self, parent=None, minimized: bool = False):
+    def __init__(self, parent=None, minimized: bool = False, no_bot: bool = False):
         super().__init__(parent)
         self.setWindowTitle(APP_TITLE)
         self.setMinimumSize(QSize(900, 600))
@@ -166,12 +167,14 @@ class DesktopApp(QMainWindow):
         # Cấu hình
         self.config = AppConfig()
         self.dry_run = self.config.get("dry_run", DRY_RUN_DEFAULT)
+        self.no_bot = no_bot
 
         # Trạng thái
         self._results: list[ParseResult] = []
         self._workers: list[QThread] = []
         self._selected_result: Optional[ParseResult] = None
         self._worker: Optional[QThread] = None
+        self.bot_runner: Optional[BotRunner] = None
 
         # Tray manager
         self.tray = TrayManager(self)
@@ -179,6 +182,9 @@ class DesktopApp(QMainWindow):
         self.tray.exit_requested.connect(self._hard_exit)
         self.tray.autostart_toggled.connect(self._on_autostart_toggled)
         self.tray.status_requested.connect(self._show_config_status)
+        self.tray.bot_start_requested.connect(self._start_bot)
+        self.tray.bot_stop_requested.connect(self._stop_bot)
+        self.tray.bot_restart_requested.connect(self._restart_bot)
 
         # Signals worker
         self._parse_result.connect(self._on_parse_result)
@@ -188,9 +194,87 @@ class DesktopApp(QMainWindow):
         self._apply_window_size()
         self._refresh_autostart_checkbox()
 
+        # Khởi động bot nếu không tắt qua --no-bot và có cấu hình
+        if not self.no_bot:
+            self._init_bot_runner()
+
         # Nếu chạy với --minimized, ẩn thẳng xuống tray
         if minimized:
             QTimer.singleShot(0, self.hide_to_tray)
+
+        # Nếu --no-bot, vô hiệu hóa các nút điều khiển bot
+        if self.no_bot:
+            self.btn_bot_start.setEnabled(False)
+            self.btn_bot_stop.setEnabled(False)
+            self.btn_bot_restart.setEnabled(False)
+            self.lbl_bot_status.setText("Bot: tắt (--no-bot)")
+            self.lbl_bot_status.setStyleSheet("color: #9e9e9e; font-size: 12px; font-weight: bold;")
+
+    def _init_bot_runner(self) -> None:
+        """Khởi tạo BotRunner và kết nối signals."""
+        self.bot_runner = BotRunner(self.config, self)
+        self.bot_runner.status_changed.connect(self._on_bot_status_changed)
+        self.bot_runner.log_line.connect(self._on_bot_log_line)
+        self.bot_runner.started.connect(self._on_bot_started)
+        self.bot_runner.stopped.connect(self._on_bot_stopped)
+
+        # Tự động khởi động bot nếu cấu hình hợp lệ
+        if self.config.is_configured:
+            self.bot_runner.start()
+
+    # ------------------------------------------------------------------
+    # Điều khiển bot Telegram
+    # ------------------------------------------------------------------
+    def _start_bot(self) -> None:
+        if self.bot_runner:
+            self.bot_runner.start()
+
+    def _stop_bot(self) -> None:
+        if self.bot_runner:
+            self.bot_runner.stop()
+
+    def _restart_bot(self) -> None:
+        if self.bot_runner:
+            self.bot_runner.restart()
+
+    def _on_bot_status_changed(self, status: str) -> None:
+        if status == "running":
+            self.lbl_bot_status.setText("Bot: Đang chạy")
+            self.lbl_bot_status.setStyleSheet("color: #2e7d32; font-size: 12px; font-weight: bold;")
+            self.btn_bot_start.setEnabled(False)
+            self.btn_bot_stop.setEnabled(True)
+            self.btn_bot_restart.setEnabled(True)
+        elif status == "stopped":
+            self.lbl_bot_status.setText("Bot: Đã dừng")
+            self.lbl_bot_status.setStyleSheet("color: #9e9e9e; font-size: 12px; font-weight: bold;")
+            self.btn_bot_start.setEnabled(True)
+            self.btn_bot_stop.setEnabled(False)
+            self.btn_bot_restart.setEnabled(False)
+        elif status == "error":
+            self.lbl_bot_status.setText("Bot: Lỗi")
+            self.lbl_bot_status.setStyleSheet("color: #c62828; font-size: 12px; font-weight: bold;")
+            self.btn_bot_start.setEnabled(True)
+            self.btn_bot_stop.setEnabled(False)
+            self.btn_bot_restart.setEnabled(False)
+
+        # Đồng bộ trạng thái lên menu tray
+        if self.tray:
+            self.tray.set_bot_status(status)
+
+    def _on_bot_log_line(self, line: str) -> None:
+        # Cập nhật trạng thái ngắn gọn từ log (không in token)
+        if "khoi dong" in line.lower():
+            self.lbl_status.setText("Bot: đang khởi động…")
+        elif "da dong" in line.lower():
+            self.lbl_status.setText("Bot: đã dừng")
+        elif "loi" in line.lower():
+            self.lbl_status.setText("Bot: lỗi")
+
+    def _on_bot_started(self) -> None:
+        pass  # Đã xử lý qua status_changed
+
+    def _on_bot_stopped(self) -> None:
+        pass  # Đã xử lý qua status_changed
 
     # ------------------------------------------------------------------
     # Xây dựng giao diện
@@ -228,6 +312,19 @@ class DesktopApp(QMainWindow):
         self.btn_settings = QPushButton("Cài đặt Bot")
         self.btn_settings.clicked.connect(self._open_settings_dialog)
 
+        # --- Điều khiển bot Telegram ---
+        self.btn_bot_start = QPushButton("Bật Bot")
+        self.btn_bot_start.clicked.connect(self._start_bot)
+        self.btn_bot_stop = QPushButton("Tắt Bot")
+        self.btn_bot_stop.clicked.connect(self._stop_bot)
+        self.btn_bot_stop.setEnabled(False)
+        self.btn_bot_restart = QPushButton("Khởi động lại Bot")
+        self.btn_bot_restart.clicked.connect(self._restart_bot)
+        self.btn_bot_restart.setEnabled(False)
+
+        self.lbl_bot_status = QLabel("Bot: --")
+        self.lbl_bot_status.setStyleSheet("color: #666; font-size: 12px; font-weight: bold;")
+
         self.chk_dry_run = QCheckBox("Chế độ thử (dry_run) – không gửi thật")
         self.chk_dry_run.setChecked(self.dry_run)
         self.chk_dry_run.stateChanged.connect(self._on_dry_run_changed)
@@ -240,6 +337,11 @@ class DesktopApp(QMainWindow):
         ctrl.addWidget(self.btn_export)
         ctrl.addWidget(self.btn_settings)
         ctrl.addStretch(1)
+        ctrl.addWidget(QLabel("Bot:"))
+        ctrl.addWidget(self.btn_bot_start)
+        ctrl.addWidget(self.btn_bot_stop)
+        ctrl.addWidget(self.btn_bot_restart)
+        ctrl.addWidget(self.lbl_bot_status)
         ctrl.addWidget(self.chk_dry_run)
         ctrl.addWidget(self.btn_send)
         ctrl.addWidget(self.lbl_status)
@@ -598,6 +700,9 @@ class DesktopApp(QMainWindow):
         self.raise_()
 
     def _hard_exit(self) -> None:
+        # Dừng bot trước khi thoát ứng dụng
+        if self.bot_runner and self.bot_runner.is_running():
+            self.bot_runner.stop()
         if self._worker and self._worker.isRunning():
             self._worker.quit()
             self._worker.wait(1000)

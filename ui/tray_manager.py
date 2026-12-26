@@ -17,12 +17,19 @@ class TrayManager(QObject):
     exit_requested = Signal()
     autostart_toggled = Signal(bool)
     status_requested = Signal()
+    bot_start_requested = Signal()
+    bot_stop_requested = Signal()
+    bot_restart_requested = Signal()
 
     def __init__(self, parent=None):
         super().__init__(parent)
         self.tray: QSystemTrayIcon | None = None
         self._menu: QMenu | None = None
         self._autostart_action: QAction | None = None
+        self._bot_status_action: QAction | None = None
+        self._bot_start_action: QAction | None = None
+        self._bot_stop_action: QAction | None = None
+        self._bot_restart_action: QAction | None = None
         self._init_tray()
 
     def _init_tray(self) -> None:
@@ -49,6 +56,28 @@ class TrayManager(QObject):
         self._autostart_action.setChecked(is_autostart_enabled())
         self._autostart_action.triggered.connect(self._on_autostart_toggled)
         self._menu.addAction(self._autostart_action)
+
+        self._menu.addSeparator()
+
+        # Bot status (read-only display)
+        self._bot_status_action = QAction("Bot: --", self.parent())
+        self._bot_status_action.setEnabled(False)
+        self._menu.addAction(self._bot_status_action)
+
+        # Bot control actions
+        self._bot_start_action = QAction("Bật Bot", self.parent())
+        self._bot_start_action.triggered.connect(self.bot_start_requested.emit)
+        self._menu.addAction(self._bot_start_action)
+
+        self._bot_stop_action = QAction("Tắt Bot", self.parent())
+        self._bot_stop_action.triggered.connect(self.bot_stop_requested.emit)
+        self._bot_stop_action.setEnabled(False)
+        self._menu.addAction(self._bot_stop_action)
+
+        self._bot_restart_action = QAction("Khởi động lại Bot", self.parent())
+        self._bot_restart_action.triggered.connect(self.bot_restart_requested.emit)
+        self._bot_restart_action.setEnabled(False)
+        self._menu.addAction(self._bot_restart_action)
 
         self._menu.addSeparator()
 
@@ -80,6 +109,34 @@ class TrayManager(QObject):
             self._autostart_action.blockSignals(True)
             self._autostart_action.setChecked(checked)
             self._autostart_action.blockSignals(False)
+
+    def set_bot_status(self, status: str) -> None:
+        """Cập nhật hiển thị trạng thái bot trên menu tray.
+
+        status: 'running' / 'stopped' / 'error' / '--'
+        """
+        if not self._bot_status_action:
+            return
+        if status == "running":
+            self._bot_status_action.setText("Bot: Đang chạy")
+            self._bot_start_action.setEnabled(False)
+            self._bot_stop_action.setEnabled(True)
+            self._bot_restart_action.setEnabled(True)
+        elif status == "stopped":
+            self._bot_status_action.setText("Bot: Đã dừng")
+            self._bot_start_action.setEnabled(True)
+            self._bot_stop_action.setEnabled(False)
+            self._bot_restart_action.setEnabled(False)
+        elif status == "error":
+            self._bot_status_action.setText("Bot: Lỗi")
+            self._bot_start_action.setEnabled(True)
+            self._bot_stop_action.setEnabled(False)
+            self._bot_restart_action.setEnabled(False)
+        else:
+            self._bot_status_action.setText("Bot: --")
+            self._bot_start_action.setEnabled(False)
+            self._bot_stop_action.setEnabled(False)
+            self._bot_restart_action.setEnabled(False)
 
     def show_message(self, title: str, message: str, msecs: int = 3000) -> None:
         if self.tray:

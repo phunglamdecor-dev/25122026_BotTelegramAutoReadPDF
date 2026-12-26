@@ -1,0 +1,234 @@
+"""Bot runner QThread: khoi dong/dung tien trinh bot Telegram (main.py) o luong nen.
+
+Su dung lockfile/PID de chong chay trung lap (tranh loi Telegram 409 Conflict).
+Khong log token/secret.
+"""
+
+from __future__ import annotations
+
+import os
+import signal
+import subprocess
+import sys
+import time
+from pathlib import Path
+from typing import Optional
+
+from PySide6.QtCore import QThread, Signal
+
+APP_ROOT = Path(__file__).resolve().parent.parent
+if str(APP_ROOT) not in sys.path:
+    sys.path.insert(0, str(APP_ROOT))
+
+from ui.config_manager import AppConfig  # noqa: E402
+
+MAIN_SCRIPT = APP_ROOT / "main.py"
+LOCKFILE = APP_ROOT / ".bot_run.lock"
+
+
+def _is_process_alive(pid: int) -> bool:
+    """Kiem tra tien trinh co dang chay khong (cross-platform)."""
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        # Co quyen truy nhan => tien trinh con song
+        return True
+    except OSError:
+        return False
+    return True
+
+
+def _read_lockfile_pid() -> Optional[int]:
+    """Doc PID tu lockfile neu co."""
+    try:
+        if not LOCKFILE.exists():
+            return None
+        content = LOCKFILE.read_text(encoding="utf-8").strip()
+        if not content:
+            return None
+        return int(content)
+    except (ValueError, OSError):
+        return None
+
+
+def _write_lockfile(pid: int) -> None:
+    """Ghi PID vao lockfile."""
+    LOCKFILE.write_text(str(pid), encoding="utf-8")
+
+
+def _remove_lockfile() -> None:
+    """Xoa lockfile neu co."""
+    try:
+        if LOCKFILE.exists():
+            LOCKFILE.unlink()
+    except OSError:
+        pass
+
+
+class BotRunner(QThread):
+    """QThread quan ly tien trinh bot Telegram (main.py).
+
+    Signals:
+        status_changed(str): 'running' / 'stopped' / 'error'
+        log_line(str): dong log ngan gon (khong chua token)
+        started()
+        stopped()
+    """
+
+    status_changed = Signal(str)
+    log_line = Signal(str)
+    started = Signal()
+    stopped = Signal()
+
+    def __init__(self, config: AppConfig, parent=None):
+        super().__init__(parent)
+        self.config = config
+        self._proc: Optional[subprocess.Popen] = None
+        self._python_exe: Optional[str] = None
+        self._stop_requested = False
+
+    # ------------------------------------------------------------------
+    # Public API
+    # ------------------------------------------------------------------
+    def is_running(self) -> bool:
+        """Tra ve True neu tien trinh bot con dang chay."""
+        if self._proc is not None and self._proc.poll() is None:
+            return True
+        pid = _read_lockfile_pid()
+        if pid is not None and _is_process_alive(pid):
+            return True
+        return False
+
+    def start(self) -> bool:
+        """Khoi dong tien trinh bot neu chua chay. Tra ve True neu da bat dau."""
+        if self.is_running():
+            self.status_changed.emit("running")
+            self.started.emit()
+            return True
+
+        # Xoa lockfile cu neu tien trinh da chet
+        pid = _read_lockfile_pid()
+        if pid is not None and not _is_process_alive(pid):
+            _remove_lockfile()
+
+        python_exe = self._detect_python()
+        if not python_exe:
+            self.log_line.emit("Khong tim thay Python executable de chay bot")
+            self.status_changed.emit("error")
+            return False
+
+        if not MAIN_SCRIPT.exists():
+            self.log_line.emit(f"Khong tim thay {MAIN_SCRIPT}")
+            self.status_changed.emit("error")
+            return False
+
+        # Kiem tra cau hinh co hop le khong (khong in token)
+        token = self.config.get("telegram_bot_token", "")
+        chat_id = self.config.get("telegram_chat_id", "")
+        if not token or token == "123456:ABC-DEF1234ghIkl-zyx57W2v1u123ew11":
+            self.log_line.emit("Chua cau hinh telegram_bot_token hop le")
+            self.status_changed.emit("error")
+            return False
+        if not chat_id:
+            self.log_line.emit("Chua cau hinh telegram_chat_id")
+            self.status_changed.emit("error")
+            return False
+
+        try:
+            env = os.environ.copy()
+            env["BOT_CONFIG_PATH"] = str(self.config.config_path)
+            self._proc = subprocess.Popen(
+                [python_exe, str(MAIN_SCRIPT)],
+                env=env,
+                cwd=str(APP_ROOT),
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                text=True,
+                bufsize=1,
+            )
+            _write_lockfile(self._proc.pid)
+            self._stop_requested = False
+            self.status_changed.emit("running")
+            self.started.emit()
+            self.log_line.emit(f"Bot da khoi dong (PID {self._proc.pid})")
+            # Bat dau doc log o luong con
+            self._reader_thread = _LogReader(self._proc.stdout, self.log_line)
+            self._reader_thread.start()
+            return True
+        except Exception as exc:  # noqa: BLE001
+            self.log_line.emit(f"Loi khoi dong bot: {exc}")
+            self.status_changed.emit("error")
+            return False
+
+    def stop(self, timeout: float = 5.0) -> None:
+        """Dung tien trinh bot (terminate -> wait -> kill fallback)."""
+        self._stop_requested = True
+        if self._proc is not None and self._proc.poll() is None:
+            try:
+                self._proc.terminate()
+                self._proc.wait(timeout=timeout)
+            except subprocess.TimeoutExpired:
+                try:
+                    self._proc.kill()
+                except OSError:
+                    pass
+            except OSError:
+                pass
+        # Xoa lockfile
+        _remove_lockfile()
+        self._proc = None
+        self.status_changed.emit("stopped")
+        self.stopped.emit()
+        self.log_line.emit("Bot da dung")
+
+    def restart(self) -> None:
+        """Khoi dong lai bot."""
+        self.stop()
+        self.start()
+
+    # ------------------------------------------------------------------
+    # Internal
+    # ------------------------------------------------------------------
+    def _detect_python(self) -> Optional[str]:
+        """Tim Python executable de chay bot."""
+        candidates = [
+            str(APP_ROOT / ".venv" / "Scripts" / "python.exe"),
+            str(APP_ROOT / "venv" / "Scripts" / "python.exe"),
+            "python.exe",
+            "python",
+        ]
+        for c in candidates:
+            try:
+                import subprocess as _sp
+
+                result = _sp.run(
+                    [c, "-c", "import sys; print(sys.version)"],
+                    capture_output=True,
+                    text=True,
+                    timeout=5,
+                )
+                if result.returncode == 0:
+                    return c
+            except (OSError, subprocess.TimeoutExpired):
+                continue
+        return None
+
+
+class _LogReader(QThread):
+    """Doc dong log tu stdout cua tien trinh bot con."""
+
+    def __init__(self, stream, log_signal):
+        super().__init__()
+        self._stream = stream
+        self._signal = log_signal
+
+    def run(self) -> None:
+        try:
+            for line in iter(self._stream.readline, ""):
+                line = line.rstrip("\n")
+                if line:
+                    self._signal.emit(line)
+        except OSError:
+            pass
