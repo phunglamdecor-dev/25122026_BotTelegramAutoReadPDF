@@ -211,9 +211,23 @@ class BotRunner(QThread):
             self.status_changed.emit("error")
             return False
 
+    def current_pid(self) -> Optional[int]:
+        """Tra ve PID hien tai neu bot dang chay (qua _proc hoac lockfile), nguoc lai None."""
+        try:
+            if self._proc is not None and self._proc.poll() is None:
+                return self._proc.pid
+        except Exception:
+            pass
+        return _read_lockfile_pid()
+
     def stop(self, timeout: float = 5.0) -> None:
-        """Dung tien trinh bot (terminate -> wait -> kill fallback)."""
+        """Dung tien trinh bot (terminate -> wait -> kill fallback).
+
+        Khong bao gi im lang: neu terminate/kill bi Access Denied hoac loi khac,
+        ghi ly do vao log_line va van cap nhat trang thai de UI mo khoa nut.
+        """
         self._stop_requested = True
+        stopped_ok = True
         if self._proc is not None and self._proc.poll() is None:
             try:
                 self._proc.terminate()
@@ -221,14 +235,26 @@ class BotRunner(QThread):
             except subprocess.TimeoutExpired:
                 try:
                     self._proc.kill()
-                except OSError:
-                    pass
-            except OSError:
-                pass
-        # Xoa lockfile
+                except OSError as exc:  # noqa: BLE001
+                    stopped_ok = False
+                    self.log_line.emit(f"Loi kill bot (PID {self._proc.pid}): {exc}")
+            except OSError as exc:  # noqa: BLE001 (Access Denied, PID lạ, v.v.)
+                stopped_ok = False
+                self.log_line.emit(f"Loi terminate bot (PID {self._proc.pid}): {exc}")
+            except Exception as exc:  # noqa: BLE001
+                stopped_ok = False
+                self.log_line.emit(f"Loi dung bot (PID {self._proc.pid}): {exc}")
+        elif self._proc is not None:
+            # Tien trinh da ket thuc thanh cong
+            pass
+
+        # Xoa lockfile (luon, neu con ton tai)
         _remove_lockfile()
         self._proc = None
-        self.status_changed.emit("stopped")
+        if not stopped_ok:
+            self.status_changed.emit("error")
+        else:
+            self.status_changed.emit("stopped")
         self.stopped.emit()
         self.log_line.emit("Bot da dung")
 

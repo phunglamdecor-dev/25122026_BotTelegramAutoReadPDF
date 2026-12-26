@@ -263,6 +263,7 @@ class DesktopApp(QMainWindow):
         self.bot_runner: Optional[BotRunner] = None
         self._console_expanded = False  # Mac dinh: thu gop console
         self._tracebacks: list[str] = []  # Luu traceback chi tiet da mask
+        self._stopping = False  # Co dang chung ta stop bot (khoa tam nut Tat Bot)
 
         # Tray manager
         self.tray = TrayManager(self)
@@ -1014,55 +1015,91 @@ class DesktopApp(QMainWindow):
         if not self.bot_runner:
             return
         if self.bot_runner.is_running():
+            self._stopping = True
+            self.btn_bot_toggle.setEnabled(False)
+            self.lbl_status.setText("Bot: dang ngung…")
             self.bot_runner.stop()
+            # Mo khoa nut sau khi stop xong (status_changed "stopped"/"error" se bao day)
+            QTimer.singleShot(1000, self._ensure_toggle_enabled)
         else:
             self.bot_runner.start()
 
+    def _ensure_toggle_enabled(self) -> None:
+        """Dam bao nut Tat/Bat Bot luon duoc mo khoa sau khoang thoi gian ngung."""
+        if not self._stopping and self.bot_runner:
+            self.btn_bot_toggle.setEnabled(True)
+        self._stopping = False
+
+    def _set_running_ui(self, pid: Optional[int]) -> None:
+        """Cap nhat dong bo CẢ badge Bot va dong trang thai phu khi bot dang chay."""
+        pid_text = f" (PID {pid})" if pid else ""
+        self.lbl_bot_status.setText(f"🟢 Bot: Đang chạy{pid_text}")
+        self.lbl_bot_status.setStyleSheet(
+            "color: #2e7d32; font-size: 12px; font-weight: bold;"
+        )
+        self.lbl_status.setText(f"Bot: Đang chạy{pid_text}")
+        self.btn_bot_toggle.setText("Tắt Bot")
+        self.btn_bot_toggle.setChecked(True)
+        self.btn_bot_toggle.setEnabled(True)
+        self.btn_bot_restart.setEnabled(True)
+        if self.tray:
+            self.tray.set_bot_status("running")
+
+    def _set_stopped_ui(self) -> None:
+        """Cap nhat dong bo CẢ badge Bot va dong trang thai phu khi bot da dung/loi."""
+        self.lbl_bot_status.setText("⚫ Bot: Đã dừng")
+        self.lbl_bot_status.setStyleSheet(
+            "color: #9e9e9e; font-size: 12px; font-weight: bold;"
+        )
+        self.lbl_status.setText("Bot: Đã dừng")
+        self.btn_bot_toggle.setText("Bật Bot")
+        self.btn_bot_toggle.setChecked(False)
+        self.btn_bot_toggle.setEnabled(True)
+        self.btn_bot_restart.setEnabled(False)
+        if self.tray:
+            self.tray.set_bot_status("stopped")
+
+    def _set_error_ui(self) -> None:
+        """Cap nhat dong bo CẢ badge Bot va dong trang thai phu khi bot loi."""
+        self.lbl_bot_status.setText("🔴 Bot: Lỗi")
+        self.lbl_bot_status.setStyleSheet(
+            "color: #c62828; font-size: 12px; font-weight: bold;"
+        )
+        self.lbl_status.setText("Bot: Lỗi")
+        self.btn_bot_toggle.setText("Bật Bot")
+        self.btn_bot_toggle.setChecked(False)
+        self.btn_bot_toggle.setEnabled(True)
+        self.btn_bot_restart.setEnabled(False)
+        if self.tray:
+            self.tray.set_bot_status("error")
+
     def _on_bot_status_changed(self, status: str) -> None:
         if status == "running":
-            self.lbl_bot_status.setText("🟢 Bot: Dang chay")
-            self.lbl_bot_status.setStyleSheet(
-                "color: #2e7d32; font-size: 12px; font-weight: bold;"
-            )
-            self.btn_bot_toggle.setText("Tat Bot")
-            self.btn_bot_toggle.setChecked(True)
-            self.btn_bot_restart.setEnabled(True)
+            self._set_running_ui(self.bot_runner.current_pid() if self.bot_runner else None)
         elif status == "stopped":
-            self.lbl_bot_status.setText("⚫ Bot: Da dung")
-            self.lbl_bot_status.setStyleSheet(
-                "color: #9e9e9e; font-size: 12px; font-weight: bold;"
-            )
-            self.btn_bot_toggle.setText("Bat Bot")
-            self.btn_bot_toggle.setChecked(False)
-            self.btn_bot_restart.setEnabled(False)
+            self._set_stopped_ui()
         elif status == "error":
-            self.lbl_bot_status.setText("🔴 Bot: Loi")
-            self.lbl_bot_status.setStyleSheet(
-                "color: #c62828; font-size: 12px; font-weight: bold;"
-            )
-            self.btn_bot_toggle.setText("Bat Bot")
-            self.btn_bot_toggle.setChecked(False)
-            self.btn_bot_restart.setEnabled(False)
-
-        if self.tray:
-            self.tray.set_bot_status(status)
+            self._set_error_ui()
 
     def _on_bot_log_line(self, line: str) -> None:
-        # Them vao console log (khong in token)
+        # Them vao console log (khong in token). Khong ghi de lbl_status o day
+        # de tranh loi "dang khoi dong…" bi bo qua; trang thai chu quan duoc _on_bot_status_changed quan ly.
         self._append_log(line)
         low = line.lower()
-        if "khoi dong" in low:
-            self.lbl_status.setText("Bot: dang khoi dong…")
+        if "khoi dong" in low and self.bot_runner:
+            # Xac nhan qua log: cap nhat dong bo PID neu chua co
+            self._set_running_ui(self.bot_runner.current_pid())
         elif "da dung" in low:
-            self.lbl_status.setText("Bot: da dung")
+            self._set_stopped_ui()
         elif "loi" in low:
-            self.lbl_status.setText("Bot: loi")
+            self._set_error_ui()
 
     def _on_bot_started(self) -> None:
-        pass
+        if self.bot_runner:
+            self._set_running_ui(self.bot_runner.current_pid())
 
     def _on_bot_stopped(self) -> None:
-        pass
+        self._ensure_toggle_enabled()
 
     # ------------------------------------------------------------------
     # Cau hinh / Autostart / Tray
