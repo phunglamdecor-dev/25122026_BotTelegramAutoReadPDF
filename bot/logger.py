@@ -22,8 +22,38 @@ def _mask_token(token: str) -> str:
     return token[:3] + "***" if len(token) > 3 else "***"
 
 
+def _ensure_utf8_stdout() -> None:
+    """Ep sys.stdout/sys.stderr ve UTF-8 tren Windows de khong bao giay
+    vung UnicodeEncodeError ('cp1252' ... '\u1ebf') khi log ten file co dau.
+    Co the goi nhieu lan an toan."""
+    if sys.platform != "win32":
+        return
+    for stream in (sys.stdout, sys.stderr):
+        if stream is None:
+            continue
+        try:
+            if hasattr(stream, "reconfigure"):
+                stream.reconfigure(
+                    encoding="utf-8", errors="replace"
+                )
+        except Exception:
+            try:
+                import io
+                if not isinstance(stream, io.TextIOWrapper):
+                    continue
+                stream.buffer = io.TextIOWrapper(
+                    stream.buffer,
+                    encoding="utf-8",
+                    errors="replace",
+                    write_through=True,
+                )
+            except Exception:
+                pass
+
+
 def setup_logging(log_level: Optional[str] = None) -> logging.Logger:
     """Cau hinh logging: xuat ra console va file (co xoay luot)."""
+    _ensure_utf8_stdout()
     os.makedirs(LOG_DIR, exist_ok=True)
 
     level_name = (log_level or config.LOG_LEVEL or "INFO").upper()
@@ -41,7 +71,7 @@ def setup_logging(log_level: Optional[str] = None) -> logging.Logger:
         datefmt="%Y-%m-%d %H:%M:%S",
     )
 
-    # Console handler
+    # Console handler - ep UTF-8 an toan tren Windows
     console_handler = logging.StreamHandler(sys.stdout)
     console_handler.setLevel(level)
     console_handler.setFormatter(formatter)

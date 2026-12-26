@@ -218,6 +218,10 @@ class BotRunner(QThread):
         try:
             env = os.environ.copy()
             env["BOT_CONFIG_PATH"] = str(self.config.config_path)
+            # Ep UTF-8 cho tien trinh bot con (tranh UnicodeEncodeError 'cp1252'
+            # khi log ten file tieng Viet co dau), khong anh huong tien chinh.
+            env["PYTHONUTF8"] = "1"
+            env["PYTHONIOENCODING"] = "utf-8"
             creationflags = 0
             if sys.platform == "win32":
                 # Tao nhom tien trinh moi de taskkill /T co the dung het cay
