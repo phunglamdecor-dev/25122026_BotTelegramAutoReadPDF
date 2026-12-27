@@ -25,7 +25,7 @@ from bot.logger import (
     log_warn,
     log_info,
 )
-from bot.order_logger import OrderLogger
+from bot.order_logger import OrderLogger, _clean_product_name, _extract_name_from_raw_line
 
 # Luu ID tin nhan bot da xu ly de chong trung lap trong cung mot chieu chay
 _processed_message_ids: Set[int] = set()
@@ -139,6 +139,20 @@ async def handle_document(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
         # 4. Phat hien nguon don (TikTok Shop / Shopee-SPX / unknown)
         detection = detect_product_table(local_path)
         source_label = get_source_label(detection.source)
+
+        # Chuuan hoa ten san pham Shopee (noi lienn cac munci bi tach bo boi line-wrap PDF)
+        # de tin nhan Telegram va log CSV dung cung chuoi ten san pham.
+        if detection.rows:
+            for row in detection.rows:
+                raw_line = row.get("raw_line", "") or ""
+                if raw_line:
+                    extracted = _extract_name_from_raw_line(raw_line)
+                    if extracted:
+                        row["ten_san_pham"] = _clean_product_name(extracted)
+                    else:
+                        row["ten_san_pham"] = _clean_product_name(row.get("ten_san_pham", ""))
+                else:
+                    row["ten_san_pham"] = _clean_product_name(row.get("ten_san_pham", ""))
 
         # 5. Gui ten file + phan loai don + noi dung da chuan hoa (HTML escape an toàn)
         file_name = document.file_name or "tep PDF"

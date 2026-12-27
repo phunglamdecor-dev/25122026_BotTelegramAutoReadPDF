@@ -17,6 +17,7 @@ from bot.order_logger import (
     _shop_label,
     _product_name,
     _clean_product_name,
+    _extract_name_from_raw_line,
     _quantity,
     _today_str,
     _today_iso,
@@ -148,6 +149,51 @@ def test_product_name_shopee_raw_line_wrap_no_pipe():
     name = _product_name(row, "shopee_spx")
     assert name == "C.Chóng 4Cánh-4SAO,15 Cái + 5m Dây", f"Expected full wrapped name, got {name!r}"
     print("PASS: test_product_name_shopee_raw_line_wrap_no_pipe")
+
+
+def test_telegram_and_csv_use_same_name():
+    """Tin nhan Telegram va log CSV dung cung ten san pham da chuan hoa.
+
+    Gia su handlers.py da chung _extract_name_from_raw_line + _clean_product_name
+    len ten_san_pham trong detection.rows truoc khi gui ca 2 (Telegram va OrderLogger).
+    """
+    # Simulate detection.rows from PDF with line-wrap
+    raw_rows = [
+        {
+            "ten_san_pham": "C.Ch",  # Bi cut boi line-wrap
+            "so_luong": "5",
+            "raw_line": "||C.Ch\nóng 4Cánh-4SAO,15\nCái + 5m Dây, SL: 5",
+        },
+        {
+            "ten_san_pham": "Meo bo 4 chan",
+            "so_luong": "1",
+            "raw_line": "||Meo bo 4 chan,5 Cái, SL: 1",
+        },
+    ]
+
+    # handlers.py: extract tu raw_line + _clean_product_name len ten_san_pham
+    for row in raw_rows:
+        raw_line = row.get("raw_line", "") or ""
+        if raw_line:
+            extracted = _extract_name_from_raw_line(raw_line)
+            if extracted:
+                row["ten_san_pham"] = _clean_product_name(extracted)
+            else:
+                row["ten_san_pham"] = _clean_product_name(row.get("ten_san_pham", ""))
+        else:
+            row["ten_san_pham"] = _clean_product_name(row.get("ten_san_pham", ""))
+
+    # Telegram message (format_shopee_message) dung ten_san_pham da chuan hoa
+    # OrderLogger._product_name() cung dung chung gia tri da chuan hoa
+    for row in raw_rows:
+        telegram_name = row["ten_san_pham"]  # Noi dung gui len Telegram
+        csv_name = _product_name(row, "shopee_spx")  # Noi dung ghi vao CSV log
+        assert telegram_name == csv_name, f"Mismatch: telegram={telegram_name!r}, csv={csv_name!r}"
+        if row["ten_san_pham"].startswith("C.Ch"):
+            assert telegram_name == "C.Chóng 4Cánh-4SAO,15 Cái + 5m Dây", f"Got: {telegram_name!r}"
+        else:
+            assert telegram_name == "Meo bo 4 chan,5 Cái", f"Got: {telegram_name!r}"
+    print("PASS: test_telegram_and_csv_use_same_name")
 
 
 def test_multiple_products_shopee_one_pdf_with_wrap():
@@ -418,6 +464,7 @@ if __name__ == "__main__":
     test_clean_product_name_does_not_overjoin()
     test_product_name_shopee_raw_line_wrap()
     test_product_name_shopee_raw_line_wrap_no_pipe()
+    test_telegram_and_csv_use_same_name()
     test_quantity()
     test_stt_reset_per_day()
     test_stt_resets_next_day()
