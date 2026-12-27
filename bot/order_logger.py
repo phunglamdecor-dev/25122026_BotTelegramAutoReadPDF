@@ -84,7 +84,7 @@ def _clean_product_name(value: str) -> str:
 
     KHÔNG cắt theo dấu chấm '.' hay dấu cách.
     Noi lai cac dong bi biet ngang (line-wrap) tu PDF thanh mot chuoi lien thuc.
-    Noi lienn cac munci chu bi tach khoang o giua hai am thanh Viet (vd: "C.Ch óng" -> "C.Chóng")
+    Noi lienn cac munci chu bi tach khoang o giua hai am thanh Viet (vd: "C.Ch óng" -> "C.Chóng", "C.Chó ng" -> "C.Chóng")
     ma khong noi lienn cac tu khac nhau (vd: "15 Cái", "+ 5m", "5m Dây", "điện thoại").
     """
     if not value:
@@ -98,16 +98,20 @@ def _clean_product_name(value: str) -> str:
         name = name[:-1].strip()
     # Gom tat ca khoang trang trang trong chuoi (bao gom \n, \t, \r) thanh mot khoang trang.
     name = " ".join(name.split())
+
     # Noi cac munci chu bi tach bo boi line-wrap PDF:
-    # chu cai viet truoc khoang trang + khoang trang + nguyen am viet viet truoc khoang trang -> gop lienn
-    # Vi du: "C.Ch óng" -> "C.Chóng", nhung giu "15 Cái", "+ 5m", "5m Dây", "điện thoại"
-    _VI_LOWER_VOWELS = "aàáảãạâầấẩẫậăằắẳẵặeéèẻẽẹêềếểễệiíìỉĩịoóòỏõọôồốổỗộơờớởỡợuúùủũụưừứửữựyýỳỷỹỵ"
-    name = re.sub(
-        r"([a-z" + _VI_LOWER_VOWELS + r"]) "
-        r"([" + _VI_LOWER_VOWELS + r"])",
-        r"\1\2",
-        name,
-    )
+    # Pattern 1: nguyen am co dau + khoang trang + phu am cuoi (1-3 ky tu)
+    # Vi du: "C.Chó ng" -> "C.Chóng", "C.Chó ng 4Cánh" -> "C.Chóng 4Cánh"
+    # KHONG noi neu phan sau la mot tu nguyen am (vd: "Số Lượng" -> giu nguyen)
+    _VI_TONE_VOWELS = "àáảãạâầấẩẫậăằắẳẵặeéèẻẽẹêềếểễệiíìỉĩịoóòõọôồốổỗộơờớởỡợuúùủũụưừứửữựyýỳỷỹỵÀÁẢÃẠÂẦẤẨẪẬĂẰẮẲẴẶEÉÈẺẼẸÊỀẾỂỄỆIÍÌỈĨỊOÓÒỎÕỌÔỐỐỔỘƠỜỚỞỢUÚÙỦŨỤƯỪỨỬỮỰYÝỲỶỸỴ"
+    _VI_CONSONANTS = "bcdfghjklmnpqrstvwxyzBCDFGHJKLMNPQRSTVWXYZ"
+    pattern1 = "([{}]) ([{}]{{1,3}})(?=\\s|$|[,.;:]|\\d)".format(_VI_TONE_VOWELS, _VI_CONSONANTS)
+    name = re.sub(pattern1, r"\1\2", name)
+    # Pattern 2: phu am cuoi (2-3 ky tu) + khoang trang + nguyen am co dau
+    # Vi du: "C.Ch óng" -> "C.Chóng", "C.Ch óng 4Cánh" -> "C.Chóng 4Cánh"
+    pattern2 = "([{c}]{{2,3}}) ([{tv}][a-z]{{0,2}})(?=\\s|$|[,.;:]|\\d)".format(c=_VI_CONSONANTS, tv=_VI_TONE_VOWELS)
+    name = re.sub(pattern2, r"\1\2", name)
+
     return name.strip()
 
 
