@@ -82,6 +82,7 @@ def _clean_product_name(value: str) -> str:
     """Làm sạch tên sản phẩm: strip, loại bỏ '||', '|' ở đầu/cuối, khoảng trắng dư.
 
     KHÔNG cắt theo dấu chấm '.' hay dấu cách.
+    Noi lai cac dong bi biet ngang (line-wrap) tu PDF thanh mot chuoi lien thuc.
     """
     if not value:
         return ""
@@ -92,6 +93,9 @@ def _clean_product_name(value: str) -> str:
     # Loại bỏ '||' và '|' ở cuối chuỗi
     while name.endswith("||") or name.endswith("|"):
         name = name[:-1].strip()
+    # Noi cac dong bi biet ngang tu PDF (line-wrap) thanh mot khoang trang don.
+    # Gom tat ca khoang trang trang trong chuoi (bao gom \n, \t, \r) thanh mot khoang trang.
+    name = " ".join(name.split())
     return name.strip()
 
 

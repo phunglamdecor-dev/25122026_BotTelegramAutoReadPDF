@@ -104,6 +104,81 @@ def test_clean_product_name_no_cut_at_dot():
     print("PASS: test_clean_product_name_no_cut_at_dot")
 
 
+def test_clean_product_name_joins_line_wrap():
+    """_clean_product_name noi cac dong bi biet ngang (line-wrap) tu PDF."""
+    wrapped = "C.Ch\nóng 4Cánh-4SAO,15\nCái + 5m Dây"
+    result = _clean_product_name(wrapped)
+    assert result == "C.Ch óng 4Cánh-4SAO,15 Cái + 5m Dây", f"Got: {result!r}"
+    print("PASS: test_clean_product_name_joins_line_wrap")
+
+
+def test_product_name_shopee_raw_line_wrap():
+    """Shopee: raw_line co line-wrap (ngat dong) trong ten SP, noi lai thanh toan bo."""
+    row = {
+        "ten_san_pham": "C.Ch",  # Bi cut tai dau cham
+        "so_luong": "5",
+        "raw_line": "||C.Ch\nóng 4Cánh-4SAO,15\nCái + 5m Dây, SL: 5",
+    }
+    name = _product_name(row, "shopee_spx")
+    assert name == "C.Ch óng 4Cánh-4SAO,15 Cái + 5m Dây", f"Expected full wrapped name, got {name!r}"
+    print("PASS: test_product_name_shopee_raw_line_wrap")
+
+
+def test_product_name_shopee_raw_line_wrap_no_pipe():
+    """Shopee: raw_line khong co '||' nhung co line-wrap trong ten SP."""
+    row = {
+        "ten_san_pham": "C.Ch",  # Bi cut
+        "so_luong": "5",
+        "raw_line": "C.Ch\nóng 4Cánh-4SAO,15\nCái + 5m Dây, SL: 5",
+    }
+    name = _product_name(row, "shopee_spx")
+    assert name == "C.Ch óng 4Cánh-4SAO,15 Cái + 5m Dây", f"Expected full wrapped name, got {name!r}"
+    print("PASS: test_product_name_shopee_raw_line_wrap_no_pipe")
+
+
+def test_multiple_products_shopee_one_pdf_with_wrap():
+    """Test 1 PDF Shopee co nhieu san pham, mot trong do bi line-wrap."""
+    with tempfile.TemporaryDirectory() as tmpdir:
+        log_dir = Path(tmpdir)
+        config = AppConfig()
+        config.set("order_log_dir", str(log_dir))
+        config.set("order_log_enabled", True)
+        config.save()
+
+        logger = OrderLogger(config)
+
+        r = FakeResult("don_shopee_wrap.pdf", "shopee_spx", "Shopee Shop",
+                       [
+                           {
+                               "ten_san_pham": "C.Ch",
+                               "so_luong": "5",
+                               "raw_line": "||C.Ch\nóng 4Cánh-4SAO,15\nCái + 5m Dây, SL: 5",
+                           },
+                           {
+                               "ten_san_pham": "Meo bo 4 chan",
+                               "so_luong": "1",
+                               "raw_line": "||Meo bo 4 chan,5 Cái, SL: 1",
+                           },
+                       ])
+        logger.log_order(r)
+
+        today_iso = __import__("bot.order_logger", fromlist=["_today_iso"])._today_iso()
+        path = log_dir / f"orders_log_{today_iso}.csv"
+        with open(path, "r", encoding="utf-8-sig", newline="") as f:
+            reader = csv.reader(f)
+            next(reader)
+            rows = list(reader)
+            assert len(rows) == 2, f"Expected 2 rows, got {len(rows)}"
+            assert rows[0][1] == "#1", f"Expected #1, got {rows[0][1]}"
+            assert rows[1][1] == "#2", f"Expected #2, got {rows[1][1]}"
+            # Ten SP duoc lay tu raw_line va noi cac dong bi biet ngang
+            assert rows[0][4] == "C.Ch óng 4Cánh-4SAO,15 Cái + 5m Dây", f"Got: {rows[0][4]!r}"
+            assert rows[1][4] == "Meo bo 4 chan,5 Cái", f"Got: {rows[1][4]!r}"
+            assert rows[0][5] == "5"
+            assert rows[1][5] == "1"
+        print("PASS: test_multiple_products_shopee_one_pdf_with_wrap")
+
+
 def test_quantity():
     row = {"qty": "2"}
     assert _quantity(row) == "2"
@@ -325,6 +400,9 @@ if __name__ == "__main__":
     test_product_name_shopee_raw_line_no_pipe()
     test_product_name_shopee_raw_line_with_sl_marker()
     test_clean_product_name_no_cut_at_dot()
+    test_clean_product_name_joins_line_wrap()
+    test_product_name_shopee_raw_line_wrap()
+    test_product_name_shopee_raw_line_wrap_no_pipe()
     test_quantity()
     test_stt_reset_per_day()
     test_stt_resets_next_day()
@@ -332,4 +410,5 @@ if __name__ == "__main__":
     test_logger_disabled()
     test_multiple_rows_in_one_pdf()
     test_multiple_products_shopee_one_pdf()
+    test_multiple_products_shopee_one_pdf_with_wrap()
     print("\n=== ALL ORDER LOGGER TESTS PASSED ===")
