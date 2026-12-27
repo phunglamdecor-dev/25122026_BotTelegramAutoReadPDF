@@ -97,6 +97,9 @@ if str(APP_ROOT) not in sys.path:
 # cac duong dan tuyen doi (config, lockfile, logs, temp) hoat dung dung.
 os.chdir(str(APP_ROOT))
 
+# Duong dan den file icon ung dung (dung cho window, tray, shortcut)
+APP_ICON_PATH = APP_ROOT / "assets" / "bot_icon.png"
+
 # Guard chạy duy nhất 1 instance GUI (tranh mo nhieu cua so pythonw.exe)
 GUI_MUTEX_NAME = "Local\\BotTelegramAutoReadPDF_GUI_SingleInstance"
 GUI_LOCKFILE = APP_ROOT / ".gui_run.lock"
@@ -335,6 +338,7 @@ class DesktopApp(QMainWindow):
     def __init__(self, parent=None, minimized: bool = False, no_bot: bool = False):
         super().__init__(parent)
         self.setWindowTitle(APP_TITLE)
+        self.setWindowIcon(QIcon(str(APP_ICON_PATH)))
         self.setMinimumSize(QSize(1000, 700))
         self.resize(1200, 800)
 
@@ -1453,6 +1457,7 @@ def main() -> int:
 
     app = QApplication(sys.argv)
     app.setApplicationName(APP_TITLE)
+    app.setWindowIcon(QIcon(str(APP_ICON_PATH)))
     app.setQuitOnLastWindowClosed(False)
 
     minimized = "--minimized" in sys.argv

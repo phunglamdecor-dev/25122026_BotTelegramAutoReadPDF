@@ -2,11 +2,16 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
 from PySide6.QtCore import QObject, Qt, Signal
 from PySide6.QtGui import QAction, QColor, QIcon, QPainter, QPixmap
 from PySide6.QtWidgets import QApplication, QMenu, QSystemTrayIcon
 
 from ui.autostart import is_autostart_enabled, enable_autostart, disable_autostart
+
+APP_ROOT = Path(__file__).resolve().parent.parent
+TRAY_ICON_PATH = APP_ROOT / "assets" / "bot_icon.png"
 
 
 class TrayManager(QObject):
@@ -90,7 +95,8 @@ class TrayManager(QObject):
         self.tray.show()
 
     def _make_app_icon(self) -> QIcon:
-        """Tra ve QIcon luon hop le: windowIcon cua parent neu co, nguoc lai ve dong.
+        """Tra ve QIcon luon hop le: windowIcon cua parent neu co, nguoc lai
+        load tu file anh, cuoi cung ve dong bang QPainter neu thieu file icon.
         Dam bao khong bao gio goi setVisible(True) voi icon trong, tranh canh bao
         'QSystemTrayIcon::setVisible: No Icon set'."""
         parent = self.parent()
@@ -98,6 +104,15 @@ class TrayManager(QObject):
             icon = parent.windowIcon()
             if not icon.isNull():
                 return icon
+
+        # Thu load tu file anh icon
+        try:
+            if TRAY_ICON_PATH.exists():
+                icon = QIcon(str(TRAY_ICON_PATH))
+                if not icon.isNull():
+                    return icon
+        except Exception:
+            pass
 
         # Fallback: ve icon dong bang QPainter neu thieu file icon
         pixmap = QPixmap(32, 32)

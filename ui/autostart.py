@@ -93,6 +93,7 @@ def _delete_reg_value() -> None:
 
 def _make_shortcut_script(lnk_path: Path, vbs_path: Path) -> str:
     """Tao noi dung VBScript tao shortcut .lnk (khong can pywin32)."""
+    icon_path = _get_repo_root() / "assets" / "bot_icon.ico"
     return (
         'Set shell = CreateObject("WScript.Shell")\n'
         'Set sc = shell.CreateShortcut("' + str(lnk_path) + '")\n'
@@ -100,6 +101,7 @@ def _make_shortcut_script(lnk_path: Path, vbs_path: Path) -> str:
         'sc.Arguments = """' + str(vbs_path) + '"""\n'
         'sc.WorkingDirectory = "' + str(_get_repo_root()) + '"\n'
         'sc.Description = "Bot Telegram Auto Read PDF"\n'
+        'sc.IconLocation = "' + str(icon_path) + '", 0\n'
         'sc.WindowStyle = 7\n'
         'sc.Save\n'
     )
