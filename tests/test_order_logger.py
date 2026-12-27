@@ -108,8 +108,22 @@ def test_clean_product_name_joins_line_wrap():
     """_clean_product_name noi cac dong bi biet ngang (line-wrap) tu PDF."""
     wrapped = "C.Ch\nóng 4Cánh-4SAO,15\nCái + 5m Dây"
     result = _clean_product_name(wrapped)
-    assert result == "C.Ch óng 4Cánh-4SAO,15 Cái + 5m Dây", f"Got: {result!r}"
+    assert result == "C.Chóng 4Cánh-4SAO,15 Cái + 5m Dây", f"Got: {result!r}"
     print("PASS: test_clean_product_name_joins_line_wrap")
+
+
+def test_clean_product_name_does_not_overjoin():
+    """_clean_product_name KHONG noi lienn cac tu khac nhau (khong bi line-wrap)."""
+    # So truoc khoang trang -> giu khoang trang
+    assert _clean_product_name("15 Cái") == "15 Cái", f"Got: {_clean_product_name('15 Cái')!r}"
+    # Dau phuong trinh truoc khoang trang -> giu khoang trang
+    assert _clean_product_name("+ 5m") == "+ 5m", f"Got: {_clean_product_name('+ 5m')!r}"
+    # Chu cai hoa sau khoang trang -> giu khoang trang (tu moi)
+    assert _clean_product_name("5m Dây") == "5m Dây", f"Got: {_clean_product_name('5m Dây')!r}"
+    # Hai tu Viet Nam nguyen am + phu am -> giu khoang trang
+    assert _clean_product_name("điện thoại") == "điện thoại", f"Got: {_clean_product_name('điện thoại')!r}"
+    assert _clean_product_name("Số Lượng") == "Số Lượng", f"Got: {_clean_product_name('Số Lượng')!r}"
+    print("PASS: test_clean_product_name_does_not_overjoin")
 
 
 def test_product_name_shopee_raw_line_wrap():
@@ -120,7 +134,7 @@ def test_product_name_shopee_raw_line_wrap():
         "raw_line": "||C.Ch\nóng 4Cánh-4SAO,15\nCái + 5m Dây, SL: 5",
     }
     name = _product_name(row, "shopee_spx")
-    assert name == "C.Ch óng 4Cánh-4SAO,15 Cái + 5m Dây", f"Expected full wrapped name, got {name!r}"
+    assert name == "C.Chóng 4Cánh-4SAO,15 Cái + 5m Dây", f"Expected full wrapped name, got {name!r}"
     print("PASS: test_product_name_shopee_raw_line_wrap")
 
 
@@ -132,7 +146,7 @@ def test_product_name_shopee_raw_line_wrap_no_pipe():
         "raw_line": "C.Ch\nóng 4Cánh-4SAO,15\nCái + 5m Dây, SL: 5",
     }
     name = _product_name(row, "shopee_spx")
-    assert name == "C.Ch óng 4Cánh-4SAO,15 Cái + 5m Dây", f"Expected full wrapped name, got {name!r}"
+    assert name == "C.Chóng 4Cánh-4SAO,15 Cái + 5m Dây", f"Expected full wrapped name, got {name!r}"
     print("PASS: test_product_name_shopee_raw_line_wrap_no_pipe")
 
 
@@ -172,7 +186,7 @@ def test_multiple_products_shopee_one_pdf_with_wrap():
             assert rows[0][1] == "#1", f"Expected #1, got {rows[0][1]}"
             assert rows[1][1] == "#2", f"Expected #2, got {rows[1][1]}"
             # Ten SP duoc lay tu raw_line va noi cac dong bi biet ngang
-            assert rows[0][4] == "C.Ch óng 4Cánh-4SAO,15 Cái + 5m Dây", f"Got: {rows[0][4]!r}"
+            assert rows[0][4] == "C.Chóng 4Cánh-4SAO,15 Cái + 5m Dây", f"Got: {rows[0][4]!r}"
             assert rows[1][4] == "Meo bo 4 chan,5 Cái", f"Got: {rows[1][4]!r}"
             assert rows[0][5] == "5"
             assert rows[1][5] == "1"
@@ -401,6 +415,7 @@ if __name__ == "__main__":
     test_product_name_shopee_raw_line_with_sl_marker()
     test_clean_product_name_no_cut_at_dot()
     test_clean_product_name_joins_line_wrap()
+    test_clean_product_name_does_not_overjoin()
     test_product_name_shopee_raw_line_wrap()
     test_product_name_shopee_raw_line_wrap_no_pipe()
     test_quantity()

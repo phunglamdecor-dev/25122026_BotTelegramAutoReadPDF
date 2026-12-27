@@ -21,6 +21,7 @@ import csv
 import json
 import logging
 import os
+import re
 import tempfile
 from datetime import datetime
 from pathlib import Path
@@ -83,6 +84,8 @@ def _clean_product_name(value: str) -> str:
 
     KHÔNG cắt theo dấu chấm '.' hay dấu cách.
     Noi lai cac dong bi biet ngang (line-wrap) tu PDF thanh mot chuoi lien thuc.
+    Noi lienn cac munci chu bi tach khoang o giua hai am thanh Viet (vd: "C.Ch óng" -> "C.Chóng")
+    ma khong noi lienn cac tu khac nhau (vd: "15 Cái", "+ 5m", "5m Dây", "điện thoại").
     """
     if not value:
         return ""
@@ -93,9 +96,18 @@ def _clean_product_name(value: str) -> str:
     # Loại bỏ '||' và '|' ở cuối chuỗi
     while name.endswith("||") or name.endswith("|"):
         name = name[:-1].strip()
-    # Noi cac dong bi biet ngang tu PDF (line-wrap) thanh mot khoang trang don.
     # Gom tat ca khoang trang trang trong chuoi (bao gom \n, \t, \r) thanh mot khoang trang.
     name = " ".join(name.split())
+    # Noi cac munci chu bi tach bo boi line-wrap PDF:
+    # chu cai viet truoc khoang trang + khoang trang + nguyen am viet viet truoc khoang trang -> gop lienn
+    # Vi du: "C.Ch óng" -> "C.Chóng", nhung giu "15 Cái", "+ 5m", "5m Dây", "điện thoại"
+    _VI_LOWER_VOWELS = "aàáảãạâầấẩẫậăằắẳẵặeéèẻẽẹêềếểễệiíìỉĩịoóòỏõọôồốổỗộơờớởỡợuúùủũụưừứửữựyýỳỷỹỵ"
+    name = re.sub(
+        r"([a-z" + _VI_LOWER_VOWELS + r"]) "
+        r"([" + _VI_LOWER_VOWELS + r"])",
+        r"\1\2",
+        name,
+    )
     return name.strip()
 
 
