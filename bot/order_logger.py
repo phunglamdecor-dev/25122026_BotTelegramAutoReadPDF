@@ -11,12 +11,14 @@ Cac cot: Ngay | So Thu Tu | Loai Shop | Ma Don Hang | Ten San Pham | So Luong
 
 Luu utf-8-sig (co BOM) de mo Excel khong loi font.
 Ghi atom (viet file tam, doi ten) va chong ghi trung khi retry.
-Doc/ghi tu config/bot_state.json hoac config.json (order_log_dir, order_log_enabled).
+Doc config.json tu dia o moi lan ghi (khong bo nho), de GUI thay doi
+thu muc log co hieu luc ngay lap tuc cung bot polling.
 """
 
 from __future__ import annotations
 
 import csv
+import json
 import logging
 import os
 import tempfile
@@ -34,6 +36,7 @@ logger = logging.getLogger(__name__)
 APP_ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_LOG_DIR = APP_ROOT / "logs" / "orders"
 LOCAL_TZ_NAME = "Asia/Ho_Chi_Minh"
+CONFIG_PATH = Path(os.getenv("BOT_CONFIG_PATH", APP_ROOT / "config.json"))
 
 SHOP_LABEL_TIKTOK = "Tiktok Shop"
 SHOP_LABEL_SHOPEE = "Shopee Shop"
@@ -180,22 +183,58 @@ class OrderLogger:
     """Luu log don hang da gui thanh cong len Telegram."""
 
     def __init__(self, config: Optional[dict] = None):
+        # config duoc bo qua (co the truyen de thuan tien), nhung _load_settings()
+        # luon doc config.json tu dia o moi lan goi de dong bo voi GUI.
         self.config = config or {}
         self._load_settings()
         self._today_iso_cache = _today_iso()
 
+    def _load_settings_from_disk(self) -> dict:
+        """Doc config.json tu dia o (utf-8-sig), tra ve dict hoac {} neu loi."""
+        try:
+            if CONFIG_PATH.exists():
+                with open(CONFIG_PATH, "r", encoding="utf-8-sig") as f:
+                    return json.load(f)
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("OrderLogger: khong doc duoc config.json: %s", exc)
+        return {}
+
     def _load_settings(self) -> None:
-        """Nap lai cau hinh tu config (co the goi lai sau khi config.json duoc cap nhat)."""
-        self.enabled = bool(self.config.get("order_log_enabled", True))
-        raw_dir = self.config.get("order_log_dir", "")
+        """Nap lai cau hinh tu config.json o dia (khong bo nho in-memory).
+
+        Ham nay duoc goi truoc moi lan ghi log, de GUI thay doi thu muc log
+        co hieu luc ngay lap tuc cung bot polling.
+        """
+        disk_cfg = self._load_settings_from_disk()
+
+        # Xay dựng merged config: bat dau tu config truyen vao (neu la dict
+        # hoac co phuong thuc .get()), sau do ghi de bang gia tri tu disk.
+        merged: dict = {}
+        cfg = self.config or {}
+        if hasattr(cfg, "get"):
+            # AppConfig hoac cac doi tuong co phuong thuc .get()
+            for key in ("order_log_enabled", "order_log_dir"):
+                merged[key] = cfg.get(key)
+        elif isinstance(cfg, dict):
+            merged.update(cfg)
+        merged.update(disk_cfg)  # Disk co uu tien cao nhat
+
+        self.enabled = bool(merged.get("order_log_enabled", True))
+        raw_dir = merged.get("order_log_dir", "")
         self.log_dir = _resolve_log_dir(raw_dir)
         try:
             self.log_dir.mkdir(parents=True, exist_ok=True)
         except Exception as exc:  # noqa: BLE001
             logger.warning("OrderLogger: khong tao duoc thu muc log: %s", exc)
 
+        # Log duong dan thu muc thuc het dang de de xac minh
+        logger.info(
+            "OrderLogger: cau hinh log_dir=%s, enabled=%s",
+            str(self.log_dir), self.enabled,
+        )
+
     def reload_settings(self) -> None:
-        """Cong khai: nap lai cau hinh tu config (de ap dung thay doi ngay lap tuc)."""
+        """Cong khai: nap lai cau hinh tu config.json o dia (de ap dung ngay lap tuc)."""
         self._load_settings()
 
     def _log_file_path(self, date_iso: str) -> Path:
