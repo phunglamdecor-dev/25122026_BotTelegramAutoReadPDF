@@ -29,8 +29,6 @@ try:
 except Exception:  # pragma: no cover - Python < 3.9 fallback
     ZoneInfo = None  # type: ignore
 
-from ui.config_manager import AppConfig  # type: ignore
-
 logger = logging.getLogger(__name__)
 
 APP_ROOT = Path(__file__).resolve().parent.parent
@@ -122,13 +120,14 @@ def _resolve_log_dir(order_log_dir: Optional[str]) -> Path:
 class OrderLogger:
     """Luu log don hang da gui thanh cong len Telegram."""
 
-    def __init__(self, config: AppConfig):
-        self.config = config
+    def __init__(self, config: Optional[dict] = None):
+        self.config = config or {}
         self._load_settings()
         self._today_iso_cache = _today_iso()
         self._stt_cache: dict[str, int] = {}  # key = file_date_iso, value = last stt
 
     def _load_settings(self) -> None:
+        """Nap lai cau hinh tu config (co the goi lai sau khi config.json duoc cap nhat)."""
         self.enabled = bool(self.config.get("order_log_enabled", True))
         raw_dir = self.config.get("order_log_dir", "")
         self.log_dir = _resolve_log_dir(raw_dir)
@@ -136,6 +135,10 @@ class OrderLogger:
             self.log_dir.mkdir(parents=True, exist_ok=True)
         except Exception as exc:  # noqa: BLE001
             logger.warning("OrderLogger: khong tao duoc thu muc log: %s", exc)
+
+    def reload_settings(self) -> None:
+        """Cong khai: nap lai cau hinh tu config (de ap dung thay doi ngay lap tuc)."""
+        self._load_settings()
 
     def _log_file_path(self, date_iso: str) -> Path:
         return self.log_dir / f"orders_log_{date_iso}.csv"
@@ -201,6 +204,8 @@ class OrderLogger:
         Tra ve True neu da ghi (hoac bo qua duoc chap nhan), False neu loi.
         Khong lam sao luong gui Telegram (bo khung try/except).
         """
+        self.reload_settings()
+
         if not self.enabled:
             logger.info(
                 "OrderLogger: bo qua gui log (ly do: order_log_enabled=False), "

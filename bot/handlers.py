@@ -1,5 +1,6 @@
 import html
 import os
+import types
 from typing import Optional, Set
 
 from telegram import Update, Bot
@@ -24,9 +25,13 @@ from bot.logger import (
     log_warn,
     log_info,
 )
+from bot.order_logger import OrderLogger
 
 # Luu ID tin nhan bot da xu ly de chong trung lap trong cung mot chieu chay
 _processed_message_ids: Set[int] = set()
+
+# Order logger (dung chung cung config.json voi GUI, chong ghi trung qua file CSV)
+_order_logger = OrderLogger(config._cfg)
 
 
 def _is_bot_own_message(update: Update) -> bool:
@@ -182,6 +187,19 @@ async def handle_document(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
         except Exception:
             pass
         log_info("PDF_XU_LY", f"Da gui noi dung PDF cho file {file_name} ({len(parts)} tin)")
+
+        # Luu log don hang da gui thanh cong len Telegram (bo qua neu loi, khong lam sao luong luong gui)
+        try:
+            _order_logger.log_order(
+                types.SimpleNamespace(
+                    file_name=document.file_name or "tep PDF",
+                    source=detection.source,
+                    source_label=get_source_label(detection.source),
+                    rows=detection.rows or [],
+                )
+            )
+        except Exception as exc:
+            log_warn("ORDER_LOGGER", f"Khong ghi duoc log don hang: {exc}")
 
     except Exception as exc:
         log_error("XU_LY_PDF", exc)
