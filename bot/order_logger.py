@@ -75,22 +75,47 @@ def _shop_label(source: str, source_label: str) -> str:
     return "Chua xac dinh"
 
 
+def _clean_product_name(value: str) -> str:
+    """Làm sạch tên sản phẩm: strip, loại bỏ '||', '|' ở đầu/cuối, khoảng trắng dư."""
+    if not value:
+        return ""
+    name = str(value).strip()
+    # Loại bỏ '||' và '|' ở đầu chuỗi
+    while name.startswith("||") or name.startswith("|"):
+        name = name[1:].strip()
+    # Loại bỏ '||' và '|' ở cuối chuỗi
+    while name.endswith("||") or name.endswith("|"):
+        name = name[:-1].strip()
+    return name.strip()
+
+
 def _product_name(row: dict, source: str) -> str:
-    """Lay ten san pham tu row: SKU cho Tiktok, Ten SP cho Shopee."""
+    """Lay ten san pham tu row: SKU cho Tiktok, Ten SP cho Shopee.
+
+    Tiktok: ưu tiên SKU, sau đó product_name. Shopee: ưu tiên ten_san_pham,
+    sau đó product_name, cuoi cung sku. Luon lam sạch ky tu '||' thua o dau/cuoi.
+    """
     s = (source or "").lower()
+
     if "tiktok" in s:
+        # Tiktok: ưu tiên SKU, fallback product_name
         sku = (row.get("sku") or "").strip()
         if sku:
-            return sku
-        # Fallback: lay gia tri o o dau tien (product_name)
-        return (row.get("product_name") or "").strip()
-    # Shopee hoac unknown: ưu tiên tên sản phẩm
+            return _clean_product_name(sku)
+        name = (row.get("product_name") or "").strip()
+        if name:
+            return _clean_product_name(name)
+        return ""
+    # Shopee hoac unknown: ưu tiên ten_san_pham, sau đó product_name, cuoi cung sku
+    name = (row.get("ten_san_pham") or "").strip()
+    if name:
+        return _clean_product_name(name)
     name = (row.get("product_name") or "").strip()
     if name:
-        return name
+        return _clean_product_name(name)
     sku = (row.get("sku") or "").strip()
     if sku:
-        return sku
+        return _clean_product_name(sku)
     return ""
 
 
@@ -124,7 +149,6 @@ class OrderLogger:
         self.config = config or {}
         self._load_settings()
         self._today_iso_cache = _today_iso()
-        self._stt_cache: dict[str, int] = {}  # key = file_date_iso, value = last stt
 
     def _load_settings(self) -> None:
         """Nap lai cau hinh tu config (co the goi lai sau khi config.json duoc cap nhat)."""
@@ -179,16 +203,13 @@ class OrderLogger:
             raise
 
     def _get_next_stt(self, date_iso: str) -> int:
-        """Lay STT tiep theo cho ngay (cache bo nho)."""
-        if date_iso in self._stt_cache:
-            self._stt_cache[date_iso] += 1
-            return self._stt_cache[date_iso]
-        # Doc file cu de tinh STT tiep theo
+        """Lay STT tiep theo cho ngay (doc tu file CSV hien tai, khong bo nho tang dan).
+
+        Chi tang STT khi thuc viet mot dong moi, khong tang neu bi skip/dedup.
+        """
         path = self._log_file_path(date_iso)
         existing = self._read_existing_rows(path)
-        next_stt = len(existing) + 1
-        self._stt_cache[date_iso] = next_stt
-        return next_stt
+        return len(existing) + 1
 
     def _is_duplicate(self, path: Path, order_name: str, product_name: str, qty: str) -> bool:
         """Kiem tra don hang da co trong file chua (chong ghi trung retry)."""
@@ -217,9 +238,8 @@ class OrderLogger:
         try:
             today_iso = _today_iso()
             if today_iso != self._today_iso_cache:
-                # Ngay moi -> reset STT cache
+                # Ngay moi -> reset STT cache (khong con can vi tinh tu file)
                 self._today_iso_cache = today_iso
-                self._stt_cache = {}
 
             file_name = getattr(result, "file_name", "") or ""
             source = getattr(result, "source", "") or ""
