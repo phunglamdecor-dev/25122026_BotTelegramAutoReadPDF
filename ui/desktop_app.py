@@ -1143,6 +1143,10 @@ class DesktopApp(QMainWindow):
         token = self.config.get("telegram_bot_token", "")
         chat_id = self.config.get("telegram_chat_id", "")
         if self.dry_run:
+            logger.info(
+                "OrderLogger: bo qua ghi log (ly do: dry_run bat), file=%s",
+                self._selected_result.file_name,
+            )
             QMessageBox.information(
                 self, "Che do thu (dry_run)",
                 f"Day la che do thu, khong gui thuc len Telegram.\n\n"
@@ -1182,16 +1186,26 @@ class DesktopApp(QMainWindow):
                 self.lbl_status.setText("Da gui thu len Telegram")
                 self._refresh_summary()
                 # Luu log don hang neu co cai dat bat
-                try:
-                    self.order_logger.log_order(self._selected_result)
-                except Exception:
-                    pass
+                log_ok = self.order_logger.log_order(self._selected_result)
+                if not log_ok:
+                    self.lbl_status.setText("Gui thanh cong, khong ghi duoc log don hang")
+                    QTimer.singleShot(3000, lambda: self.lbl_status.setText("San sang"))
             else:
+                logger.warning(
+                    "OrderLogger: bo qua ghi log (ly do: gui Telegram that bai, status=%s), file=%s",
+                    resp.status_code,
+                    self._selected_result.file_name,
+                )
                 QMessageBox.warning(
                     self, "Gui that bai",
                     f"Telegram tra ve loi {resp.status_code}: {resp.text[:200]}"
                 )
         except Exception as exc:  # noqa: BLE001
+            logger.warning(
+                "OrderLogger: bo qua ghi log (ly do: exception gui Telegram: %s), file=%s",
+                exc,
+                self._selected_result.file_name,
+            )
             QMessageBox.critical(self, "Loi gui", str(exc))
 
     # ------------------------------------------------------------------

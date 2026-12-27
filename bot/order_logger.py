@@ -202,6 +202,11 @@ class OrderLogger:
         Khong lam sao luong gui Telegram (bo khung try/except).
         """
         if not self.enabled:
+            logger.info(
+                "OrderLogger: bo qua gui log (ly do: order_log_enabled=False), "
+                "file=%s",
+                getattr(result, "file_name", ""),
+            )
             return True
 
         try:
@@ -222,11 +227,15 @@ class OrderLogger:
 
             # Neu co nhieu hang -> ghi tung dong, tang STT
             if rows:
-                written_any = False
+                written_count = 0
                 for row in rows:
                     product_name = _product_name(row, source)
                     qty = _quantity(row)
                     if self._is_duplicate(path, file_name, product_name, qty):
+                        logger.info(
+                            "OrderLogger: bo qua ghi trung lap, file=%s, sp=%s, qty=%s",
+                            file_name, product_name, qty,
+                        )
                         continue
                     stt = self._get_next_stt(today_iso)
                     row_data = [
@@ -240,11 +249,19 @@ class OrderLogger:
                     existing = self._read_existing_rows(path)
                     existing.append(row_data)
                     self._atomic_write(path, existing)
-                    written_any = True
+                    written_count += 1
+                logger.info(
+                    "OrderLogger: da ghi %d dong don hang vao %s (file=%s, shop=%s)",
+                    written_count, path, file_name, shop,
+                )
                 return True
             else:
                 # Khong co hang -> ghi 1 dong trong
                 if self._is_duplicate(path, file_name, "", ""):
+                    logger.info(
+                        "OrderLogger: bo qua ghi trung lap (khong co hang), file=%s",
+                        file_name,
+                    )
                     return True
                 stt = self._get_next_stt(today_iso)
                 row_data = [
@@ -258,7 +275,16 @@ class OrderLogger:
                 existing = self._read_existing_rows(path)
                 existing.append(row_data)
                 self._atomic_write(path, existing)
+                logger.info(
+                    "OrderLogger: da ghi 1 dong don hang vao %s (file=%s, shop=%s, khong co hang)",
+                    path, file_name, shop,
+                )
                 return True
         except Exception as exc:  # noqa: BLE001
-            logger.warning("OrderLogger: loi ghi log don hang: %s", exc)
+            logger.warning(
+                "OrderLogger: loi ghi log don hang (file=%s, path=%s): %s",
+                getattr(result, "file_name", ""),
+                self._log_file_path(_today_iso()),
+                exc,
+            )
             return False
