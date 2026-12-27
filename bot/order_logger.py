@@ -76,11 +76,14 @@ def _shop_label(source: str, source_label: str) -> str:
 
 
 def _clean_product_name(value: str) -> str:
-    """Làm sạch tên sản phẩm: strip, loại bỏ '||', '|' ở đầu/cuối, khoảng trắng dư."""
+    """Làm sạch tên sản phẩm: strip, loại bỏ '||', '|' ở đầu/cuối, khoảng trắng dư.
+
+    KHÔNG cắt theo dấu chấm '.' hay dấu cách.
+    """
     if not value:
         return ""
     name = str(value).strip()
-    # Loại bỏ '||' và '|' ở đầu chuỗi
+    # Loại bỏ '||' và '|' ở đầu chuỗi (moi lan lap bo mot ki tu '|')
     while name.startswith("||") or name.startswith("|"):
         name = name[1:].strip()
     # Loại bỏ '||' và '|' ở cuối chuỗi
@@ -89,11 +92,36 @@ def _clean_product_name(value: str) -> str:
     return name.strip()
 
 
+def _extract_name_from_raw_line(raw_line: str) -> str:
+    """Trich toan bo ten san pham tu raw_line cua Shopee.
+
+    Lay tu sau '||' den het chuoi (hoac den ', SL:' / 'SL:' neu co).
+    Neu khong co '||', lay toan bo dong va cat tai ', SL:' / 'SL:' neu co.
+    KHONG cắt theo dấu chấm '.' hay dấu cách.
+    """
+    if not raw_line:
+        return ""
+    raw_line = raw_line.strip()
+    pipe_idx = raw_line.find("||")
+    if pipe_idx != -1:
+        after_pipe = raw_line[pipe_idx + 2:].strip()
+    else:
+        after_pipe = raw_line
+    # Cat tai ', SL:' hoac 'SL:' neu co (chuoi so luong sau ten san pham)
+    for marker in (", SL:", "SL:"):
+        idx = after_pipe.find(marker)
+        if idx != -1:
+            after_pipe = after_pipe[:idx].strip()
+            break
+    return after_pipe.strip()
+
+
 def _product_name(row: dict, source: str) -> str:
     """Lay ten san pham tu row: SKU cho Tiktok, Ten SP cho Shopee.
 
-    Tiktok: ưu tiên SKU, sau đó product_name. Shopee: ưu tiên ten_san_pham,
-    sau đó product_name, cuoi cung sku. Luon lam sạch ky tu '||' thua o dau/cuoi.
+    Tiktok: ưu tiên SKU, sau đó product_name. Shopee: ưu tiên raw_line
+    (co toan bo thong tin), sau đó ten_san_pham, product_name, cuoi cung sku.
+    Luon lam sạch ky tu '||' thua o dau/cuoi. KHONG cat theo dau cham '.'.
     """
     s = (source or "").lower()
 
@@ -106,7 +134,13 @@ def _product_name(row: dict, source: str) -> str:
         if name:
             return _clean_product_name(name)
         return ""
-    # Shopee hoac unknown: ưu tiên ten_san_pham, sau đó product_name, cuoi cung sku
+    # Shopee hoac unknown: thu raw_line dau (co the chua toan bo thong tin),
+    # sau do ten_san_pham, product_name, cuoi cung sku
+    raw_line = row.get("raw_line", "") or ""
+    if raw_line:
+        extracted = _extract_name_from_raw_line(raw_line)
+        if extracted:
+            return _clean_product_name(extracted)
     name = (row.get("ten_san_pham") or "").strip()
     if name:
         return _clean_product_name(name)

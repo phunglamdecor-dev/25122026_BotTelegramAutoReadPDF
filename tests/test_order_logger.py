@@ -16,6 +16,7 @@ from bot.order_logger import (
     OrderLogger,
     _shop_label,
     _product_name,
+    _clean_product_name,
     _quantity,
     _today_str,
     _today_iso,
@@ -57,6 +58,50 @@ def test_product_name_shopee_uses_name():
     name = _product_name(row, "shopee_spx")
     assert name == "Ao thun nam", f"Expected product name, got {name}"
     print("PASS: test_product_name_shopee_uses_name")
+
+
+def test_product_name_shopee_raw_line_full():
+    """Shopee: ten_san_pham bi cat dau cham '.', lay du lieu tu raw_line."""
+    row = {
+        "ten_san_pham": "C.Chó",  # Bi cat tai dau cham
+        "so_luong": "2",
+        "raw_line": "||C.Chó ng 4Cánh-4SAO,30 Cái + 10m Dây, SL: 2",
+    }
+    name = _product_name(row, "shopee_spx")
+    assert name == "C.Chó ng 4Cánh-4SAO,30 Cái + 10m Dây", f"Expected full name, got {name!r}"
+    print("PASS: test_product_name_shopee_raw_line_full")
+
+
+def test_product_name_shopee_raw_line_no_pipe():
+    """Shopee: raw_line khong co '||', lay toan bo dong."""
+    row = {
+        "ten_san_pham": "C.Chó",  # Bi cat
+        "so_luong": "2",
+        "raw_line": "C.Chó ng 4Cánh-4SAO,30 Cái + 10m Dây, SL: 2",
+    }
+    name = _product_name(row, "shopee_spx")
+    assert name == "C.Chó ng 4Cánh-4SAO,30 Cái + 10m Dây", f"Expected full name, got {name!r}"
+    print("PASS: test_product_name_shopee_raw_line_no_pipe")
+
+
+def test_product_name_shopee_raw_line_with_sl_marker():
+    """Shopee: raw_line co 'SL:' marker, cat dung tai day."""
+    row = {
+        "ten_san_pham": "C.Chó",  # Bi cat
+        "so_luong": "2",
+        "raw_line": "||C.Chó ng 4Cánh-4SAO,30 Cái + 10m Dây SL: 2",
+    }
+    name = _product_name(row, "shopee_spx")
+    assert name == "C.Chó ng 4Cánh-4SAO,30 Cái + 10m Dây", f"Expected full name, got {name!r}"
+    print("PASS: test_product_name_shopee_raw_line_with_sl_marker")
+
+
+def test_clean_product_name_no_cut_at_dot():
+    """_clean_product_name KHONG duoc cat theo dau cham '.'."""
+    assert _clean_product_name("C.Chó ng 4Cánh-4SAO") == "C.Chó ng 4Cánh-4SAO"
+    assert _clean_product_name("||C.Chó ng 4Cánh-4SAO") == "C.Chó ng 4Cánh-4SAO"
+    assert _clean_product_name("  |  Ao thun  |  ") == "Ao thun"
+    print("PASS: test_clean_product_name_no_cut_at_dot")
 
 
 def test_quantity():
@@ -227,15 +272,64 @@ def test_multiple_rows_in_one_pdf():
         print("PASS: test_multiple_rows_in_one_pdf")
 
 
+def test_multiple_products_shopee_one_pdf():
+    """Test 1 PDF Shopee co nhieu san pham -> ghi tung dong, tang STT dung."""
+    with tempfile.TemporaryDirectory() as tmpdir:
+        log_dir = Path(tmpdir)
+        config = AppConfig()
+        config.set("order_log_dir", str(log_dir))
+        config.set("order_log_enabled", True)
+        config.save()
+
+        logger = OrderLogger(config)
+
+        r = FakeResult("don_shopee_multi.pdf", "shopee_spx", "Shopee Shop",
+                       [
+                           {
+                               "ten_san_pham": "C.Chó",
+                               "so_luong": "2",
+                               "raw_line": "||C.Chó ng 4Cánh-4SAO,30 Cái + 10m Dây, SL: 2",
+                           },
+                           {
+                               "ten_san_pham": "Meo",
+                               "so_luong": "1",
+                               "raw_line": "||Meo bo 4 chan,5 Cái, SL: 1",
+                           },
+                       ])
+        logger.log_order(r)
+
+        today_iso = __import__("bot.order_logger", fromlist=["_today_iso"])._today_iso()
+        path = log_dir / f"orders_log_{today_iso}.csv"
+        with open(path, "r", encoding="utf-8-sig", newline="") as f:
+            reader = csv.reader(f)
+            next(reader)
+            rows = list(reader)
+            assert len(rows) == 2, f"Expected 2 rows, got {len(rows)}"
+            # STT khong nhay: #1, #2
+            assert rows[0][1] == "#1", f"Expected #1, got {rows[0][1]}"
+            assert rows[1][1] == "#2", f"Expected #2, got {rows[1][1]}"
+            # Ten SP duoc lay du lieu tu raw_line (ko bi cat dau cham)
+            assert rows[0][4] == "C.Chó ng 4Cánh-4SAO,30 Cái + 10m Dây", f"Got: {rows[0][4]!r}"
+            assert rows[1][4] == "Meo bo 4 chan,5 Cái", f"Got: {rows[1][4]!r}"
+            assert rows[0][5] == "2"
+            assert rows[1][5] == "1"
+        print("PASS: test_multiple_products_shopee_one_pdf")
+
+
 if __name__ == "__main__":
     test_shop_label_tiktok()
     test_shop_label_shopee()
     test_product_name_tiktok_uses_sku()
     test_product_name_shopee_uses_name()
+    test_product_name_shopee_raw_line_full()
+    test_product_name_shopee_raw_line_no_pipe()
+    test_product_name_shopee_raw_line_with_sl_marker()
+    test_clean_product_name_no_cut_at_dot()
     test_quantity()
     test_stt_reset_per_day()
     test_stt_resets_next_day()
     test_duplicate_not_logged()
     test_logger_disabled()
     test_multiple_rows_in_one_pdf()
+    test_multiple_products_shopee_one_pdf()
     print("\n=== ALL ORDER LOGGER TESTS PASSED ===")
