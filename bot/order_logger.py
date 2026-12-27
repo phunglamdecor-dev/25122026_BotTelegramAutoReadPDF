@@ -1,0 +1,264 @@
+"""Module luu log don hang da gui Telegram.
+
+Luu vao file CSV theo ngay: orders_log_YYYY-MM-DD.csv
+Cac cot: Ngay | So Thu Tu | Loai Shop | Ma Don Hang | Ten San Pham | So Luong
+- Ngay: DD/MM/YYYY theo mui gio Asia/Ho_Chi_Minh
+- So Thu Tu: reset ve #1 theo tung ngay (dinh dang #1, #2, ...)
+- Loai Shop: "Tiktok Shop" hoac "Shopee Shop"
+- Ma Don Hang: ten file PDF dinh kem
+- Ten San Pham: SKU (Tiktok) hoac Ten san pham (Shopee)
+- So Luong: so luong / Q'ty
+
+Luu utf-8-sig (co BOM) de mo Excel khong loi font.
+Ghi atom (viet file tam, doi ten) va chong ghi trung khi retry.
+Doc/ghi tu config/bot_state.json hoac config.json (order_log_dir, order_log_enabled).
+"""
+
+from __future__ import annotations
+
+import csv
+import logging
+import os
+import tempfile
+from datetime import datetime
+from pathlib import Path
+from typing import Any, Optional
+
+try:
+    from zoneinfo import ZoneInfo
+except Exception:  # pragma: no cover - Python < 3.9 fallback
+    ZoneInfo = None  # type: ignore
+
+from ui.config_manager import AppConfig  # type: ignore
+
+logger = logging.getLogger(__name__)
+
+APP_ROOT = Path(__file__).resolve().parent.parent
+DEFAULT_LOG_DIR = APP_ROOT / "logs" / "orders"
+LOCAL_TZ_NAME = "Asia/Ho_Chi_Minh"
+
+SHOP_LABEL_TIKTOK = "Tiktok Shop"
+SHOP_LABEL_SHOPEE = "Shopee Shop"
+
+CSV_COLUMNS = ["Ngay", "So Thu Tu", "Loai Shop", "Ma Don Hang", "Ten San Pham", "So Luong"]
+
+
+def _local_now() -> datetime:
+    """Tra ve thoi gian hien tai theo mui gio Asia/Ho_Chi_Minh."""
+    if ZoneInfo is not None:
+        try:
+            return datetime.now(ZoneInfo(LOCAL_TZ_NAME))
+        except Exception:
+            pass
+    return datetime.now()
+
+
+def _today_str() -> str:
+    return _local_now().strftime("%d/%m/%Y")
+
+
+def _today_iso() -> str:
+    return _local_now().strftime("%Y-%m-%d")
+
+
+def _shop_label(source: str, source_label: str) -> str:
+    """Map source/source_label sang 'Tiktok Shop' hoac 'Shopee Shop'."""
+    s = (source or "").lower()
+    sl = (source_label or "").lower()
+    if "tiktok" in s or "tiktok" in sl:
+        return SHOP_LABEL_TIKTOK
+    if "shopee" in s or "shopee" in sl:
+        return SHOP_LABEL_SHOPEE
+    # Fallback dap an theo source_label co san
+    if source_label == "Tiktok Shop":
+        return SHOP_LABEL_TIKTOK
+    if source_label == "Shopee Shop":
+        return SHOP_LABEL_SHOPEE
+    return "Chua xac dinh"
+
+
+def _product_name(row: dict, source: str) -> str:
+    """Lay ten san pham tu row: SKU cho Tiktok, Ten SP cho Shopee."""
+    s = (source or "").lower()
+    if "tiktok" in s:
+        sku = (row.get("sku") or "").strip()
+        if sku:
+            return sku
+        # Fallback: lay gia tri o o dau tien (product_name)
+        return (row.get("product_name") or "").strip()
+    # Shopee hoac unknown: ưu tiên tên sản phẩm
+    name = (row.get("product_name") or "").strip()
+    if name:
+        return name
+    sku = (row.get("sku") or "").strip()
+    if sku:
+        return sku
+    return ""
+
+
+def _quantity(row: dict) -> str:
+    """Lay so luong tu row."""
+    qty = (row.get("qty") or "").strip()
+    if qty:
+        return qty
+    # Thử các khóa biến thể
+    for key in ("q'ty", "qty_total", "quantity", "so_luong"):
+        v = (row.get(key) or "").strip()
+        if v:
+            return v
+    return ""
+
+
+def _resolve_log_dir(order_log_dir: Optional[str]) -> Path:
+    """Resolve duong dan luu log (tuong doi -> PROJECT_ROOT)."""
+    if not order_log_dir:
+        return DEFAULT_LOG_DIR
+    p = Path(order_log_dir)
+    if not p.is_absolute():
+        p = APP_ROOT / p
+    return p
+
+
+class OrderLogger:
+    """Luu log don hang da gui thanh cong len Telegram."""
+
+    def __init__(self, config: AppConfig):
+        self.config = config
+        self._load_settings()
+        self._today_iso_cache = _today_iso()
+        self._stt_cache: dict[str, int] = {}  # key = file_date_iso, value = last stt
+
+    def _load_settings(self) -> None:
+        self.enabled = bool(self.config.get("order_log_enabled", True))
+        raw_dir = self.config.get("order_log_dir", "")
+        self.log_dir = _resolve_log_dir(raw_dir)
+        try:
+            self.log_dir.mkdir(parents=True, exist_ok=True)
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("OrderLogger: khong tao duoc thu muc log: %s", exc)
+
+    def _log_file_path(self, date_iso: str) -> Path:
+        return self.log_dir / f"orders_log_{date_iso}.csv"
+
+    def _read_existing_rows(self, path: Path) -> list[list[str]]:
+        """Doc cac dong da co trong file CSV (neu co)."""
+        if not path.exists():
+            return []
+        rows: list[list[str]] = []
+        try:
+            with open(path, "r", encoding="utf-8-sig", newline="") as f:
+                reader = csv.reader(f)
+                header = next(reader, None)
+                if header is None:
+                    return []
+                for row in reader:
+                    if row:
+                        rows.append(row)
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("OrderLogger: khong doc file cu: %s", exc)
+        return rows
+
+    def _atomic_write(self, path: Path, rows: list[list[str]]) -> None:
+        """Ghi atom: viet file tam, sau doi ten."""
+        tmp_fd, tmp_path = tempfile.mkstemp(dir=str(self.log_dir), suffix=".tmp")
+        try:
+            with os.fdopen(tmp_fd, "w", encoding="utf-8-sig", newline="") as f:
+                writer = csv.writer(f)
+                writer.writerow(CSV_COLUMNS)
+                for row in rows:
+                    writer.writerow(row)
+            os.replace(tmp_path, path)
+        except Exception:
+            try:
+                os.unlink(tmp_path)
+            except OSError:
+                pass
+            raise
+
+    def _get_next_stt(self, date_iso: str) -> int:
+        """Lay STT tiep theo cho ngay (cache bo nho)."""
+        if date_iso in self._stt_cache:
+            self._stt_cache[date_iso] += 1
+            return self._stt_cache[date_iso]
+        # Doc file cu de tinh STT tiep theo
+        path = self._log_file_path(date_iso)
+        existing = self._read_existing_rows(path)
+        next_stt = len(existing) + 1
+        self._stt_cache[date_iso] = next_stt
+        return next_stt
+
+    def _is_duplicate(self, path: Path, order_name: str, product_name: str, qty: str) -> bool:
+        """Kiem tra don hang da co trong file chua (chong ghi trung retry)."""
+        existing = self._read_existing_rows(path)
+        for row in existing:
+            if len(row) >= 6 and row[3] == order_name and row[4] == product_name and row[5] == qty:
+                return True
+        return False
+
+    def log_order(self, result: Any) -> bool:
+        """Luu log don hang neu da gui thanh cong.
+
+        Tra ve True neu da ghi (hoac bo qua duoc chap nhan), False neu loi.
+        Khong lam sao luong gui Telegram (bo khung try/except).
+        """
+        if not self.enabled:
+            return True
+
+        try:
+            today_iso = _today_iso()
+            if today_iso != self._today_iso_cache:
+                # Ngay moi -> reset STT cache
+                self._today_iso_cache = today_iso
+                self._stt_cache = {}
+
+            file_name = getattr(result, "file_name", "") or ""
+            source = getattr(result, "source", "") or ""
+            source_label = getattr(result, "source_label", "") or ""
+            rows = getattr(result, "rows", []) or []
+
+            shop = _shop_label(source, source_label)
+
+            path = self._log_file_path(today_iso)
+
+            # Neu co nhieu hang -> ghi tung dong, tang STT
+            if rows:
+                written_any = False
+                for row in rows:
+                    product_name = _product_name(row, source)
+                    qty = _quantity(row)
+                    if self._is_duplicate(path, file_name, product_name, qty):
+                        continue
+                    stt = self._get_next_stt(today_iso)
+                    row_data = [
+                        _today_str(),
+                        f"#{stt}",
+                        shop,
+                        file_name,
+                        product_name,
+                        qty,
+                    ]
+                    existing = self._read_existing_rows(path)
+                    existing.append(row_data)
+                    self._atomic_write(path, existing)
+                    written_any = True
+                return True
+            else:
+                # Khong co hang -> ghi 1 dong trong
+                if self._is_duplicate(path, file_name, "", ""):
+                    return True
+                stt = self._get_next_stt(today_iso)
+                row_data = [
+                    _today_str(),
+                    f"#{stt}",
+                    shop,
+                    file_name,
+                    "",
+                    "",
+                ]
+                existing = self._read_existing_rows(path)
+                existing.append(row_data)
+                self._atomic_write(path, existing)
+                return True
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("OrderLogger: loi ghi log don hang: %s", exc)
+            return False

@@ -1,0 +1,241 @@
+"""Unit tests for bot/order_logger.py - STT reset theo ngay + phan biet Tiktok/Shopee."""
+import sys
+import os
+import csv
+import tempfile
+from datetime import datetime, time
+from pathlib import Path
+
+sys.path.insert(0, ".")
+
+# Force offscreen Qt before importing desktop_app modules
+os.environ["QT_QPA_PLATFORM"] = "offscreen"
+
+from ui.config_manager import AppConfig
+from bot.order_logger import (
+    OrderLogger,
+    _shop_label,
+    _product_name,
+    _quantity,
+    _today_str,
+    _today_iso,
+    SHOP_LABEL_TIKTOK,
+    SHOP_LABEL_SHOPEE,
+)
+
+
+class FakeResult:
+    """Giai ma ParseResult cho test."""
+    def __init__(self, file_name, source, source_label, rows):
+        self.file_name = file_name
+        self.source = source
+        self.source_label = source_label
+        self.rows = rows
+
+
+def test_shop_label_tiktok():
+    assert _shop_label("tiktok_shop", "Tiktok Shop") == SHOP_LABEL_TIKTOK
+    assert _shop_label("tiktok", "Tiktok Shop") == SHOP_LABEL_TIKTOK
+    print("PASS: test_shop_label_tiktok")
+
+
+def test_shop_label_shopee():
+    assert _shop_label("shopee_spx", "Shopee Shop") == SHOP_LABEL_SHOPEE
+    assert _shop_label("shopee", "Shopee Shop") == SHOP_LABEL_SHOPEE
+    print("PASS: test_shop_label_shopee")
+
+
+def test_product_name_tiktok_uses_sku():
+    row = {"sku": "SP-001", "product_name": "Ao thun nam"}
+    name = _product_name(row, "tiktok_shop")
+    assert name == "SP-001", f"Expected SKU, got {name}"
+    print("PASS: test_product_name_tiktok_uses_sku")
+
+
+def test_product_name_shopee_uses_name():
+    row = {"sku": "SP-001", "product_name": "Ao thun nam"}
+    name = _product_name(row, "shopee_spx")
+    assert name == "Ao thun nam", f"Expected product name, got {name}"
+    print("PASS: test_product_name_shopee_uses_name")
+
+
+def test_quantity():
+    row = {"qty": "2"}
+    assert _quantity(row) == "2"
+    row2 = {"q'ty": "5"}
+    assert _quantity(row2) == "5"
+    row3 = {}
+    assert _quantity(row3) == ""
+    print("PASS: test_quantity")
+
+
+def test_stt_reset_per_day():
+    """Test STT reset ve #1 theo tung ngay."""
+    with tempfile.TemporaryDirectory() as tmpdir:
+        log_dir = Path(tmpdir)
+        config = AppConfig()
+        config.set("order_log_dir", str(log_dir))
+        config.set("order_log_enabled", True)
+        config.save()
+
+        logger = OrderLogger(config)
+
+        # Ngay 1: ghi 2 don
+        r1 = FakeResult("don1.pdf", "tiktok_shop", "Tiktok Shop",
+                        [{"sku": "A-001", "qty": "1"}])
+        r2 = FakeResult("don2.pdf", "shopee_spx", "Shopee Shop",
+                        [{"product_name": "Ao", "qty": "3"}])
+
+        logger.log_order(r1)
+        logger.log_order(r2)
+
+        # Doc file ngay hom nay
+        today_iso = __import__("bot.order_logger", fromlist=["_today_iso"])._today_iso()
+        path = log_dir / f"orders_log_{today_iso}.csv"
+        assert path.exists(), f"File {path} khong ton tai"
+
+        with open(path, "r", encoding="utf-8-sig", newline="") as f:
+            reader = csv.reader(f)
+            header = next(reader)
+            assert header == ["Ngay", "So Thu Tu", "Loai Shop", "Ma Don Hang", "Ten San Pham", "So Luong"]
+            rows = list(reader)
+            assert len(rows) == 2, f"Expected 2 rows, got {len(rows)}"
+            assert rows[0][1] == "#1", f"Expected #1, got {rows[0][1]}"
+            assert rows[1][1] == "#2", f"Expected #2, got {rows[1][1]}"
+            assert rows[0][2] == "Tiktok Shop"
+            assert rows[1][2] == "Shopee Shop"
+            assert rows[0][4] == "A-001"  # Tiktok uses SKU
+            assert rows[1][4] == "Ao"  # Shopee uses product name
+        print("PASS: test_stt_reset_per_day")
+
+
+def test_stt_resets_next_day():
+    """Test STT reset ve #1 ngay moi."""
+    with tempfile.TemporaryDirectory() as tmpdir:
+        log_dir = Path(tmpdir)
+        config = AppConfig()
+        config.set("order_log_dir", str(log_dir))
+        config.set("order_log_enabled", True)
+        config.save()
+
+        logger = OrderLogger(config)
+
+        # Ghi don hom qua
+        yesterday = "2020-01-01"
+        path_yesterday = log_dir / f"orders_log_{yesterday}.csv"
+        with open(path_yesterday, "w", encoding="utf-8-sig", newline="") as f:
+            writer = csv.writer(f)
+            writer.writerow(["Ngay", "So Thu Tu", "Loai Shop", "Ma Don Hang", "Ten San Pham", "So Luong"])
+            writer.writerow(["01/01/2020", "#1", "Tiktok Shop", "old.pdf", "OLD-001", "1"])
+
+        # Ghi don hom nay (STT phai bat dau tu #1)
+        r1 = FakeResult("don1.pdf", "tiktok_shop", "Tiktok Shop",
+                        [{"sku": "A-001", "qty": "1"}])
+        logger.log_order(r1)
+
+        today_iso = __import__("bot.order_logger", fromlist=["_today_iso"])._today_iso()
+        path_today = log_dir / f"orders_log_{today_iso}.csv"
+        assert path_today.exists()
+
+        with open(path_today, "r", encoding="utf-8-sig", newline="") as f:
+            reader = csv.reader(f)
+            header = next(reader)
+            rows = list(reader)
+            assert len(rows) == 1
+            assert rows[0][1] == "#1", f"Expected #1 for new day, got {rows[0][1]}"
+        print("PASS: test_stt_resets_next_day")
+
+
+def test_duplicate_not_logged():
+    """Test khong ghi trung khi retry cung don hang + SP cu cung."""
+    with tempfile.TemporaryDirectory() as tmpdir:
+        log_dir = Path(tmpdir)
+        config = AppConfig()
+        config.set("order_log_dir", str(log_dir))
+        config.set("order_log_enabled", True)
+        config.save()
+
+        logger = OrderLogger(config)
+
+        r1 = FakeResult("don1.pdf", "tiktok_shop", "Tiktok Shop",
+                        [{"sku": "A-001", "qty": "1"}])
+        logger.log_order(r1)
+        logger.log_order(r1)  # Retry cung don hang
+
+        today_iso = __import__("bot.order_logger", fromlist=["_today_iso"])._today_iso()
+        path = log_dir / f"orders_log_{today_iso}.csv"
+        with open(path, "r", encoding="utf-8-sig", newline="") as f:
+            reader = csv.reader(f)
+            next(reader)  # skip header
+            rows = list(reader)
+            assert len(rows) == 1, f"Expected 1 row (no duplicate), got {len(rows)}"
+        print("PASS: test_duplicate_not_logged")
+
+
+def test_logger_disabled():
+    """Test khi order_log_enabled = False thi khong ghi file."""
+    with tempfile.TemporaryDirectory() as tmpdir:
+        log_dir = Path(tmpdir)
+        config = AppConfig()
+        config.set("order_log_dir", str(log_dir))
+        config.set("order_log_enabled", False)
+        config.save()
+
+        logger = OrderLogger(config)
+        assert logger.enabled is False
+
+        r1 = FakeResult("don1.pdf", "tiktok_shop", "Tiktok Shop",
+                        [{"sku": "A-001", "qty": "1"}])
+        result = logger.log_order(r1)
+        assert result is True  # Bo qua duoc chap nhan
+
+        today_iso = __import__("bot.order_logger", fromlist=["_today_iso"])._today_iso()
+        path = log_dir / f"orders_log_{today_iso}.csv"
+        assert not path.exists(), "File khong duoc duoc tao khi disabled"
+        print("PASS: test_logger_disabled")
+
+
+def test_multiple_rows_in_one_pdf():
+    """Test 1 PDF co nhieu hang -> ghi tung dong, tang STT."""
+    with tempfile.TemporaryDirectory() as tmpdir:
+        log_dir = Path(tmpdir)
+        config = AppConfig()
+        config.set("order_log_dir", str(log_dir))
+        config.set("order_log_enabled", True)
+        config.save()
+
+        logger = OrderLogger(config)
+
+        r = FakeResult("don_multi.pdf", "tiktok_shop", "Tiktok Shop",
+                       [
+                           {"sku": "A-001", "qty": "1"},
+                           {"sku": "A-002", "qty": "2"},
+                           {"sku": "A-003", "qty": "3"},
+                       ])
+        logger.log_order(r)
+
+        today_iso = __import__("bot.order_logger", fromlist=["_today_iso"])._today_iso()
+        path = log_dir / f"orders_log_{today_iso}.csv"
+        with open(path, "r", encoding="utf-8-sig", newline="") as f:
+            reader = csv.reader(f)
+            next(reader)
+            rows = list(reader)
+            assert len(rows) == 3, f"Expected 3 rows, got {len(rows)}"
+            assert rows[0][1] == "#1" and rows[0][4] == "A-001"
+            assert rows[1][1] == "#2" and rows[1][4] == "A-002"
+            assert rows[2][1] == "#3" and rows[2][4] == "A-003"
+        print("PASS: test_multiple_rows_in_one_pdf")
+
+
+if __name__ == "__main__":
+    test_shop_label_tiktok()
+    test_shop_label_shopee()
+    test_product_name_tiktok_uses_sku()
+    test_product_name_shopee_uses_name()
+    test_quantity()
+    test_stt_reset_per_day()
+    test_stt_resets_next_day()
+    test_duplicate_not_logged()
+    test_logger_disabled()
+    test_multiple_rows_in_one_pdf()
+    print("\n=== ALL ORDER LOGGER TESTS PASSED ===")

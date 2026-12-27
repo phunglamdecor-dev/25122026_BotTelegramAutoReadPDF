@@ -29,6 +29,8 @@ class AppConfig:
         "autostart": False,
         "window_width": 1000,
         "window_height": 700,
+        "order_log_dir": "",
+        "order_log_enabled": True,
     }
 
     # Tên khóa thay thế -> tên chuẩn

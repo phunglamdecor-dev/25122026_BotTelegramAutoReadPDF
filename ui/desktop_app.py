@@ -159,6 +159,7 @@ from bot.table_detector import detect_product_table, get_source_label
 from ui.worker import PdfParseWorker, ParseResult
 from ui.config_manager import AppConfig, BotStateConfig
 from ui.tray_manager import TrayManager
+from bot.order_logger import OrderLogger
 from ui.autostart import is_autostart_enabled, enable_autostart, disable_autostart
 from ui.bot_runner import BotRunner
 
@@ -349,6 +350,9 @@ class DesktopApp(QMainWindow):
 
         # Trạng thái hen gio gui tin chao
         self.sched_state = BotStateConfig()
+
+        # Logger don hang da gui Telegram
+        self.order_logger = OrderLogger(self.config)
 
         # Trạng thái
         self._results: list[ParseResult] = []
@@ -694,6 +698,58 @@ class DesktopApp(QMainWindow):
         sched_lay.addWidget(self.btn_sched_save, 0, Qt.AlignmentFlag.AlignLeft)
 
         self.tabs.addTab(self.scheduler_tab, "Lịch gửi")
+
+        # === Tab Cài đặt Log ===
+        self.log_tab = QWidget()
+        log_lay = QVBoxLayout(self.log_tab)
+        log_lay.setContentsMargins(12, 12, 12, 12)
+        log_lay.setSpacing(10)
+
+        log_form = QGridLayout()
+        log_form.setSpacing(8)
+
+        self.chk_log_enabled = QCheckBox("Bật ghi log đơn hàng đã gửi Telegram")
+        self.chk_log_enabled.setChecked(
+            bool(self.config.get("order_log_enabled", True))
+        )
+        log_form.addWidget(self.chk_log_enabled, 0, 0, 1, 3)
+
+        log_form.addWidget(QLabel("Thư mục lưu log:"), 1, 0)
+        self.edit_log_dir = QLineEdit()
+        self.edit_log_dir.setText(
+            str(self.config.get("order_log_dir", "")) or str(DEFAULT_LOG_DIR)
+        )
+        self.edit_log_dir.setPlaceholderText(
+            "Để trống để dùng thư mục mặc định: logs/orders"
+        )
+        log_form.addWidget(self.edit_log_dir, 1, 1)
+
+        self.btn_select_log_dir = QPushButton("Chọn thư mục…")
+        self.btn_select_log_dir.clicked.connect(self._select_log_dir)
+        self.btn_select_log_dir.setMinimumWidth(120)
+        log_form.addWidget(self.btn_select_log_dir, 1, 2)
+
+        self.btn_open_log_dir = QPushButton("Mở thư mục log")
+        self.btn_open_log_dir.clicked.connect(self._open_log_dir)
+        self.btn_open_log_dir.setMinimumWidth(120)
+        log_form.addWidget(self.btn_open_log_dir, 2, 2)
+
+        log_lay.addLayout(log_form)
+
+        self.lbl_log_status = QLabel("")
+        self.lbl_log_status.setStyleSheet(
+            "color: #757575; font-size: 12px;"
+        )
+        log_lay.addWidget(self.lbl_log_status)
+
+        log_lay.addStretch(1)
+
+        self.btn_log_save = QPushButton("Lưu cấu hình log")
+        self.btn_log_save.clicked.connect(self._save_log_config)
+        self.btn_log_save.setMinimumWidth(140)
+        log_lay.addWidget(self.btn_log_save, 0, Qt.AlignmentFlag.AlignLeft)
+
+        self.tabs.addTab(self.log_tab, "Cài đặt Log")
 
         layout.addWidget(self.tabs, stretch=1)
 
@@ -1125,6 +1181,11 @@ class DesktopApp(QMainWindow):
                 QMessageBox.information(self, "Gui thanh cong", "Da gui tin nhan len Telegram.")
                 self.lbl_status.setText("Da gui thu len Telegram")
                 self._refresh_summary()
+                # Luu log don hang neu co cai dat bat
+                try:
+                    self.order_logger.log_order(self._selected_result)
+                except Exception:
+                    pass
             else:
                 QMessageBox.warning(
                     self, "Gui that bai",
@@ -1226,6 +1287,54 @@ class DesktopApp(QMainWindow):
                 )
         except Exception as exc:  # noqa: BLE001
             QMessageBox.critical(self, "Loi gui", str(exc))
+
+    # ------------------------------------------------------------------
+    # Cài đặt Log đơn hàng
+    # ------------------------------------------------------------------
+    def _select_log_dir(self) -> None:
+        """Chọn thư mục lưu log đơn hàng."""
+        from PySide6.QtWidgets import QFileDialog
+
+        current = self.edit_log_dir.text().strip()
+        start_dir = current if current else str(DEFAULT_LOG_DIR)
+        folder = QFileDialog.getExistingDirectory(
+            self, "Chọn thư mục lưu log", start_dir
+        )
+        if folder:
+            self.edit_log_dir.setText(folder)
+
+    def _open_log_dir(self) -> None:
+        """Mở thư mục log trong Explorer."""
+        import subprocess
+
+        folder = self.edit_log_dir.text().strip() or str(DEFAULT_LOG_DIR)
+        p = Path(folder)
+        if not p.is_absolute():
+            p = APP_ROOT / p
+        if p.exists():
+            subprocess.Popen(f'explorer "{p}"', shell=True)
+            self.lbl_log_status.setText(f"Đã mở: {p}")
+        else:
+            self.lbl_log_status.setText(f"Thư mục chưa tồn tại: {p}")
+
+    def _save_log_config(self) -> None:
+        """Lưu cấu hình log đơn hàng vào config.json."""
+        self.config.set(
+            "order_log_enabled", self.chk_log_enabled.isChecked()
+        )
+        log_dir = self.edit_log_dir.text().strip()
+        self.config.set("order_log_dir", log_dir)
+        self.config.save()
+
+        # Cập nhật lại order_logger
+        self.order_logger._load_settings()
+
+        self.lbl_log_status.setText("Đã lưu cấu hình log")
+        self.lbl_status.setText("Đã lưu cấu hình log")
+        from PySide6.QtCore import QTimer
+
+        QTimer.singleShot(2000, lambda: self.lbl_status.setText("San sang"))
+        QTimer.singleShot(2000, lambda: self.lbl_log_status.setText(""))
 
     # ------------------------------------------------------------------
     # Bot runner
